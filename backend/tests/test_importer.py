@@ -194,3 +194,47 @@ def test_router_import_network_error_is_502(monkeypatch):
     monkeypatch.setattr(specs, "import_openapi", boom)
     r = client.post("/specs/import", json={"url": "https://example.com/x"})
     assert r.status_code == 502
+
+
+def test_import_dns_failure(monkeypatch):
+    """An unresolvable host is rejected by the SSRF guard, not passed to
+    httpx."""
+    def _boom(host, *a, **k):
+        raise socket.gaierror("Name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    with pytest.raises(ValueError, match="cannot resolve host"):
+        importer.import_openapi(url="https://example.com/swagger.json")
+
+
+def test_fetch_redirect_without_location_returns_response(monkeypatch):
+    """A redirect status with no location header ends the fetch: the
+    response is returned as-is instead of looping."""
+    _fake_dns(monkeypatch)
+
+    class NoLocation:
+        status_code = 302
+        headers = {}
+        content = b""
+        text = ""
+
+        def raise_for_status(self):
+            pass
+
+    resp = NoLocation()
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: resp)
+    assert importer._fetch_guarded("https://example.com/swagger.json") is resp
+
+
+def test_parse_rejects_non_object_document():
+    """A valid JSON document that is not an object (here, a list) is not
+    a usable OpenAPI document."""
+    with pytest.raises(ValueError, match="must be a JSON/YAML object"):
+        importer.import_openapi(content="[1, 2, 3]")
+
+
+def test_import_oversize_content():
+    """The 2 MB limit applies to pasted content, not just fetched URLs."""
+    with pytest.raises(ValueError, match="too large"):
+        importer.import_openapi(
+            content="x" * (importer.MAX_IMPORT_BYTES + 1))

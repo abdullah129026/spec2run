@@ -6,6 +6,8 @@ import hashlib
 import os
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -283,3 +285,290 @@ def test_kill_terminates_a_live_child(tmp_path):
     assert proc.terminated is True
     assert proc.killed is False
     assert proc.waited is True
+
+
+class _StubbornProc(_RecordingProc):
+    """Fake Popen that ignores SIGTERM: wait(timeout=5) times out."""
+
+    def __init__(self):
+        super().__init__(exit_code=None)
+        self._timed_out_once = False
+
+    def terminate(self):
+        # Ignores SIGTERM: stays alive, records the signal, sets no exit.
+        self.terminated = True
+
+    def wait(self, timeout=None):
+        self.waited = True
+        if timeout == 5 and not self._timed_out_once:
+            self._timed_out_once = True
+            raise subprocess.TimeoutExpired(cmd="uvicorn", timeout=5)
+        return self.returncode
+
+
+def test_kill_force_kills_child_ignoring_sigterm(monkeypatch, tmp_path):
+    """A child that ignores SIGTERM gets SIGKILL after the 5s wait, and
+    a Neon branch that cannot be deleted must not fail the kill."""
+    proc = _StubbornProc()
+    box = tmp_path / "box"
+    box.mkdir()
+    sb = sandbox.Sandbox(
+        id="c" * 32, dir=str(box), port=18082, process=proc,
+        database="neon", branch_id="br-1", expires_at=9999999999.0,
+    )
+    sandbox.REGISTRY[sb.id] = sb
+    deleted = []
+
+    def _delete(branch_id):
+        deleted.append(branch_id)
+        raise sandbox.neon.NeonError("api down")
+
+    monkeypatch.setattr(sandbox.neon, "delete_branch", _delete)
+    assert sandbox.kill(sb.id) is True
+    assert proc.terminated is True
+    assert proc.killed is True
+    assert deleted == ["br-1"]
+    assert not box.exists()
+
+
+def test_boot_neon_branch_failure_cleans_up(monkeypatch, tmp_path, fast_boot):
+    """A Neon branch that cannot be created leaves no sandbox dir behind
+    and surfaces as a SandboxError, not a raw NeonError."""
+    monkeypatch.setattr(sandbox.neon, "configured", lambda: True)
+
+    def _boom_branch(name):
+        raise sandbox.neon.NeonError("quota exhausted")
+
+    monkeypatch.setattr(sandbox.neon, "create_branch", _boom_branch)
+    with pytest.raises(sandbox.SandboxError, match="Neon branch failed"):
+        sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""},
+                     database="neon")
+    assert not any((tmp_path / "boxes").iterdir())
+
+
+def test_boot_venv_failure_cleans_up_neon_branch(monkeypatch, tmp_path, fast_boot):
+    """A dependency-install failure deletes the sandbox dir and the Neon
+    branch created for it, even when the branch delete itself fails."""
+    monkeypatch.setattr(sandbox.neon, "configured", lambda: True)
+    monkeypatch.setattr(
+        sandbox.neon, "create_branch",
+        lambda name: {"branch_id": "br-9",
+                      "database_url": "postgresql://fake/x"})
+    deleted = []
+
+    def _delete(branch_id):
+        deleted.append(branch_id)
+        raise sandbox.neon.NeonError("api down")
+
+    monkeypatch.setattr(sandbox.neon, "delete_branch", _delete)
+
+    def _boom_install(req):
+        raise sandbox.SandboxError(
+            "could not install the service's dependencies: boom")
+
+    monkeypatch.setattr(sandbox, "_venv_python", _boom_install)
+    with pytest.raises(sandbox.SandboxError, match="could not install"):
+        sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""},
+                     database="neon")
+    assert deleted == ["br-9"]
+    assert not any((tmp_path / "boxes").iterdir())
+
+
+def _fake_popen_factory(monkeypatch):
+    """Replace subprocess.Popen with a fake that stays alive until killed;
+    returns the list of spawned fakes."""
+    spawned = []
+
+    class _Popen:
+        def __init__(self, cmd, **kwargs):
+            self.cmd = cmd
+            self.returncode = None
+            self.killed = False
+            self.waited = False
+            spawned.append(self)
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+
+        def terminate(self):
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            self.waited = True
+            return self.returncode
+
+    monkeypatch.setattr(sandbox.subprocess, "Popen", _Popen)
+    return spawned
+
+
+def test_boot_retries_port_conflict_then_succeeds(monkeypatch, fast_boot):
+    """A first boot that fails only because the port was taken is retried
+    on a fresh port instead of failing the boot."""
+    spawned = _fake_popen_factory(monkeypatch)
+    attempts = {"n": 0}
+
+    def _flaky(port, proc):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise sandbox.SandboxError(
+                "service did not answer /health within 30s")
+
+    monkeypatch.setattr(sandbox, "_wait_healthy", _flaky)
+    monkeypatch.setattr(
+        sandbox, "_read_tail",
+        lambda path, n: ["OSError: [Errno 98] address already in use"])
+    sb = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    assert attempts["n"] == 2
+    assert len(spawned) == 2
+    assert spawned[0].killed is True  # first attempt's child reaped
+    assert spawned[1].killed is False
+    assert sandbox.get(sb.id) is sb
+
+
+def test_boot_other_failure_aborts_without_retry(monkeypatch, tmp_path, fast_boot):
+    """A boot failure that is not a port conflict fails at once: no
+    retry, the child is reaped, and the sandbox dir is removed."""
+    spawned = _fake_popen_factory(monkeypatch)
+
+    def _dead(port, proc):
+        raise sandbox.SandboxError("service exited during boot (code 1)")
+
+    monkeypatch.setattr(sandbox, "_wait_healthy", _dead)
+    monkeypatch.setattr(
+        sandbox, "_read_tail",
+        lambda path, n: ["Traceback (most recent call last):",
+                         "ModuleNotFoundError: no module named 'nope'"])
+    with pytest.raises(sandbox.SandboxError, match="service failed to boot"):
+        sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    assert len(spawned) == 1
+    assert spawned[0].killed is True
+    assert not any((tmp_path / "boxes").iterdir())
+
+
+def test_boot_gives_up_after_three_port_conflicts(monkeypatch, tmp_path, fast_boot):
+    """Three consecutive port conflicts end the boot instead of looping
+    forever."""
+    spawned = _fake_popen_factory(monkeypatch)
+
+    def _never_healthy(port, proc):
+        raise sandbox.SandboxError(
+            "service did not answer /health within 30s")
+
+    monkeypatch.setattr(sandbox, "_wait_healthy", _never_healthy)
+    monkeypatch.setattr(
+        sandbox, "_read_tail",
+        lambda path, n: ["OSError: [Errno 98] address already in use"])
+    with pytest.raises(
+            sandbox.SandboxError,
+            match="could not bind a free loopback port after 3 tries"):
+        sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    assert len(spawned) == 3
+    assert all(p.killed for p in spawned)
+    assert not any((tmp_path / "boxes").iterdir())
+
+
+def test_proxy_forwards_query_string(monkeypatch):
+    """proxy() appends the caller's query string to the child URL."""
+    sb = _fake_sandbox()
+    seen = {}
+
+    class _OkResponse:
+        content = b"{}"
+
+    def _capture(method, url, **kwargs):
+        seen["method"] = method
+        seen["url"] = url
+        return _OkResponse()
+
+    monkeypatch.setattr(sandbox._loopback, "request", _capture)
+    sandbox.proxy(sb, "GET", "search", "q=books&page=2", {}, b"")
+    assert seen["url"] == "http://127.0.0.1:18080/search?q=books&page=2"
+
+
+def test_sweeper_reaps_expired_sandbox(monkeypatch, tmp_path):
+    """The sweeper thread kills sandboxes past expires_at. The 60s sleep
+    is faked only for the sweeper thread: its first call returns so the
+    sweep body runs once, its second call raises SystemExit, which ends
+    a thread silently. Other threads keep the real sleep."""
+    proc = _RecordingProc(exit_code=None)
+    box = tmp_path / "box"
+    box.mkdir()
+    sb = sandbox.Sandbox(
+        id="d" * 32, dir=str(box), port=18083, process=proc,
+        database="sqlite", branch_id=None,
+        expires_at=time.time() - 10,  # already expired
+    )
+    sandbox.REGISTRY[sb.id] = sb
+    monkeypatch.setattr(sandbox, "_sweeper_started", False)
+
+    real_sleep = time.sleep
+    calls = {"n": 0}
+
+    def _fake_sleep(seconds):
+        if threading.current_thread().name == "sandbox-sweeper":
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise SystemExit(0)
+            return None
+        return real_sleep(seconds)
+
+    monkeypatch.setattr(sandbox.time, "sleep", _fake_sleep)
+
+    # The thread ends via SystemExit; keep pytest from reporting that
+    # deliberate exit as an unhandled thread exception.
+    orig_hook = threading.excepthook
+
+    def _swallow(args):
+        if (args.thread is not None
+                and args.thread.name == "sandbox-sweeper"
+                and isinstance(args.exc_value, SystemExit)):
+            return
+        orig_hook(args)
+
+    monkeypatch.setattr(threading, "excepthook", _swallow)
+    before = set(threading.enumerate())
+    sandbox._start_sweeper()
+    thread = next(t for t in threading.enumerate()
+                  if t.name == "sandbox-sweeper" and t not in before)
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert sandbox.get(sb.id) is None
+    assert proc.terminated is True
+    assert not box.exists()
+
+
+def test_boot_failure_with_neon_branch_deletes_branch(monkeypatch, tmp_path, fast_boot):
+    """A boot failure after the Neon branch exists deletes the branch, so
+    a failed boot leaves no orphaned branch behind (even when the delete
+    itself fails)."""
+    monkeypatch.setattr(sandbox.neon, "configured", lambda: True)
+    monkeypatch.setattr(
+        sandbox.neon, "create_branch",
+        lambda name: {"branch_id": "br-7",
+                      "database_url": "postgresql://fake/x"})
+    deleted = []
+
+    def _delete(branch_id):
+        deleted.append(branch_id)
+        raise sandbox.neon.NeonError("api down")
+
+    monkeypatch.setattr(sandbox.neon, "delete_branch", _delete)
+    spawned = _fake_popen_factory(monkeypatch)
+
+    def _dead(port, proc):
+        raise sandbox.SandboxError("service exited during boot (code 1)")
+
+    monkeypatch.setattr(sandbox, "_wait_healthy", _dead)
+    monkeypatch.setattr(
+        sandbox, "_read_tail",
+        lambda path, n: ["Traceback (most recent call last):"])
+    with pytest.raises(sandbox.SandboxError, match="service failed to boot"):
+        sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""},
+                     database="neon")
+    assert len(spawned) == 1
+    assert deleted == ["br-7"]
+    assert not any((tmp_path / "boxes").iterdir())
