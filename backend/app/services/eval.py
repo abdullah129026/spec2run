@@ -5,6 +5,12 @@ runs: spec -> validate -> render -> boot a sandbox -> smoke-test every
 endpoint, including the auth flow when the spec asks for it. Results go
 to docs/EVAL.md as a markdown table, failures listed with reasons.
 
+Each failure is classified by stage and kind (the failure taxonomy:
+llm_error, invalid_document, invalid_openapi, render_error, boot_error,
+smoke_failure), so a report says where a prompt died, not just that it
+died. With --runs-dir each run is stored as JSON, and --compare diffs a
+new run against a stored one like a regression report.
+
 Runs on demand (``python -m app.services.eval`` from backend/), not per
 push, to spare Groq quota. Without SPEC2RUN_GROQ_API_KEY the LLM stage
 can't run; the runner then measures validate -> render -> boot -> smoke
@@ -250,20 +256,26 @@ def run_eval(
 def _run_one(entry: dict, fixture: dict | None, generate_spec, database: str) -> dict:
     pid, expect = entry["id"], entry.get("expect", {})
     item = {"id": pid, "result": "skipped", "stages": {},
-            "spec_match": [], "failures": [], "ms": 0}
+            "spec_match": [], "failures": [], "ms": 0,
+            "failure_stage": None, "failure_kind": None}
     started = time.time()
 
-    def fail(stage, msg):
+    def fail(stage, kind, msg):
+        # The first failure names the stage and kind; later stages never
+        # run after a failure, so this stays the one taxonomy entry.
         item["stages"][stage] = "failed"
         item["failures"].append(msg)
         item["result"] = "failed"
+        if item["failure_stage"] is None:
+            item["failure_stage"] = stage
+            item["failure_kind"] = kind
 
     # spec stage: LLM or fixture
     if generate_spec:
         try:
             spec = generate_spec(entry["prompt"], expect)
         except Exception as e:  # LLM outage is a measured failure, not a crash
-            fail("spec", f"generate_spec raised: {e}")
+            fail("spec", "llm_error", f"generate_spec raised: {e}")
             return item
     elif fixture is not None:
         spec = fixture
@@ -276,13 +288,13 @@ def _run_one(entry: dict, fixture: dict | None, generate_spec, database: str) ->
         if expect.get("needs_clarification"):
             item["result"] = "passed"  # clarification was the right call
         else:
-            fail("spec", "spec stage returned no usable document")
+            fail("spec", "invalid_document", "spec stage returned no usable document")
         item["ms"] = int((time.time() - started) * 1000)
         return item
 
     problems = validate_openapi(spec)
     if problems:
-        fail("validate", "validate: " + "; ".join(problems))
+        fail("validate", "invalid_openapi", "validate: " + "; ".join(problems))
         item["ms"] = int((time.time() - started) * 1000)
         return item
     item["stages"]["validate"] = "ok"
@@ -290,7 +302,7 @@ def _run_one(entry: dict, fixture: dict | None, generate_spec, database: str) ->
     try:
         rendered = render_service(spec, {"auth": bool(expect.get("auth"))})
     except (ValueError, RuntimeError) as e:
-        fail("render", f"render: {e}")
+        fail("render", "render_error", f"render: {e}")
         item["ms"] = int((time.time() - started) * 1000)
         return item
     item["stages"]["render"] = "ok"
@@ -299,7 +311,7 @@ def _run_one(entry: dict, fixture: dict | None, generate_spec, database: str) ->
     try:
         sb = sandbox_svc.boot(rendered["files"], database=database)
     except sandbox_svc.SandboxError as e:
-        fail("boot", f"boot: {e}")
+        fail("boot", "boot_error", f"boot: {e}")
         item["ms"] = int((time.time() - started) * 1000)
         return item
     item["stages"]["boot"] = "ok"
@@ -308,7 +320,7 @@ def _run_one(entry: dict, fixture: dict | None, generate_spec, database: str) ->
     finally:
         sandbox_svc.kill(sb.id)
     if smoke_failures:
-        fail("smoke", "smoke: " + "; ".join(smoke_failures))
+        fail("smoke", "smoke_failure", "smoke: " + "; ".join(smoke_failures))
     else:
         item["stages"]["smoke"] = "ok"
 
@@ -367,7 +379,10 @@ def write_report(result: dict, path: str) -> None:
                      "where requested).")
     else:
         for i in failed:
-            lines.append(f"### {i['id']}")
+            stage, kind = i.get("failure_stage"), i.get("failure_kind")
+            heading = f"### {i['id']}" + (
+                f" ({stage}: {kind})" if stage and kind else "")
+            lines.append(heading)
             lines.extend(f"- {f}" for f in i["failures"])
     skipped = [i for i in result["items"] if i["result"] == "skipped"]
     if skipped:
@@ -378,6 +393,48 @@ def write_report(result: dict, path: str) -> None:
         f.write("\n".join(lines))
 
 
+def save_run(result: dict, runs_dir: str) -> str:
+    """Store one run as JSON so a later run can diff against it.
+
+    One file per day and mode; a same-day rerun in the same mode
+    overwrites the earlier file, so the stored run is always the latest.
+    """
+    os.makedirs(runs_dir, exist_ok=True)
+    name = f"{result['ran_at']}-{result['mode']}.json"
+    path = os.path.join(runs_dir, name)
+    with open(path, "w") as f:
+        json.dump(result, f, indent=2)
+    return path
+
+
+def load_run(path: str) -> dict:
+    with open(path) as f:
+        return json.load(f)
+
+
+def compare_runs(previous: dict, current: dict) -> dict:
+    """Diff two runs like a regression report: what broke since the
+    previous run, what got fixed, and what stopped being measured."""
+    prev = {i["id"]: i.get("result") for i in previous.get("items", [])}
+    cur = {i["id"]: i.get("result") for i in current.get("items", [])}
+    return {
+        "regressions": sorted(
+            pid for pid in cur
+            if pid in prev and prev[pid] == "passed" and cur[pid] == "failed"),
+        "fixes": sorted(
+            pid for pid in cur
+            if pid in prev and prev[pid] == "failed" and cur[pid] == "passed"),
+        "newly_skipped": sorted(
+            pid for pid in cur
+            if pid in prev and prev[pid] != "skipped" and cur[pid] == "skipped"),
+        "newly_measured": sorted(
+            pid for pid in cur
+            if pid in prev and prev[pid] == "skipped" and cur[pid] != "skipped"),
+        "new_prompts": sorted(pid for pid in cur if pid not in prev),
+        "removed_prompts": sorted(pid for pid in prev if pid not in cur),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run the Spec2Run eval corpus.")
     ap.add_argument("--corpus", default="eval/prompts.jsonl")
@@ -386,13 +443,32 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", default="", help="comma-separated prompt ids")
     ap.add_argument("--database", default="auto",
                     choices=["auto", "neon", "sqlite"])
+    ap.add_argument("--runs-dir", default=None,
+                    help="store this run as JSON under this directory")
+    ap.add_argument("--compare", default=None,
+                    help="path to a stored run JSON to diff against")
     args = ap.parse_args(argv)
     only = [p.strip() for p in args.only.split(",") if p.strip()] or None
     result = run_eval(args.corpus, args.fixtures, only=only, database=args.database)
     write_report(result, args.out)
     print(f"eval: {result['passed']} passed, {result['failed']} failed, "
           f"{result['skipped']} skipped -> {args.out}")
-    return 1 if result["failed"] else 0
+    if args.runs_dir:
+        saved = save_run(result, args.runs_dir)
+        print(f"eval: run stored -> {saved}")
+    regressions: list[str] = []
+    if args.compare:
+        diff = compare_runs(load_run(args.compare), result)
+        regressions = diff["regressions"]
+        print(f"eval: vs {args.compare}: "
+              f"{len(regressions)} regressions, {len(diff['fixes'])} fixes, "
+              f"{len(diff['newly_skipped'])} newly skipped, "
+              f"{len(diff['newly_measured'])} newly measured")
+        if regressions:
+            print("eval: regressions: " + ", ".join(regressions))
+        if diff["fixes"]:
+            print("eval: fixes: " + ", ".join(diff["fixes"]))
+    return 1 if result["failed"] or regressions else 0
 
 
 if __name__ == "__main__":

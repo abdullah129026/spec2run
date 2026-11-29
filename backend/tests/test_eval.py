@@ -1,6 +1,7 @@
 """Eval harness pure logic. The boot-and-smoke path is exercised by the
 runner itself (docs/EVAL.md), not faked here."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -491,3 +492,129 @@ def test_run_one_clarification_is_a_pass():
         {"id": "x", "prompt": "p", "expect": {"needs_clarification": True}},
         None, clarify, "auto")
     assert item["result"] == "passed"
+
+
+def test_failure_taxonomy_names_stage_and_kind():
+    # Every failing stage classifies the failure: the report says where
+    # a prompt died, not just that it died.
+    bad_spec = eval_svc._run_one(_entry(), {"nope": True}, None, "auto")
+    assert (bad_spec["failure_stage"], bad_spec["failure_kind"]) == (
+        "spec", "invalid_document")
+    bad_openapi = eval_svc._run_one(
+        _entry(), {"openapi": "3.0.0"}, None, "auto")
+    assert (bad_openapi["failure_stage"], bad_openapi["failure_kind"]) == (
+        "validate", "invalid_openapi")
+
+    def boom(prompt, expect):
+        raise RuntimeError("LLM timeout")
+
+    llm = eval_svc._run_one(_entry(), None, boom, "auto")
+    assert (llm["failure_stage"], llm["failure_kind"]) == (
+        "spec", "llm_error")
+
+
+def test_failure_taxonomy_for_render_boot_smoke(monkeypatch):
+    _fake_rendered(monkeypatch)
+
+    def _boom_render(spec, opts):
+        raise ValueError("bad template")
+
+    monkeypatch.setattr(eval_svc, "render_service", _boom_render)
+    rendered = eval_svc._run_one(_entry(), _valid_spec(), None, "auto")
+    assert (rendered["failure_stage"], rendered["failure_kind"]) == (
+        "render", "render_error")
+
+    monkeypatch.setattr(
+        eval_svc, "render_service",
+        lambda spec, opts: {"files": {"app.py": "x"}, "entities": [],
+                            "auth": False})
+
+    def _boom_boot(files, database="auto"):
+        raise eval_svc.sandbox_svc.SandboxError("no docker")
+
+    monkeypatch.setattr(eval_svc.sandbox_svc, "boot", _boom_boot)
+    booted = eval_svc._run_one(_entry(), _valid_spec(), None, "auto")
+    assert (booted["failure_stage"], booted["failure_kind"]) == (
+        "boot", "boot_error")
+
+    monkeypatch.setattr(
+        eval_svc.sandbox_svc, "boot",
+        lambda files, database="auto": SimpleNamespace(id="0" * 32))
+    monkeypatch.setattr(eval_svc.sandbox_svc, "kill", lambda sid: True)
+    monkeypatch.setattr(
+        eval_svc, "smoke_test",
+        lambda sb, spec, rendered: ["GET /books: 500"])
+    smoked = eval_svc._run_one(_entry(), _valid_spec(), None, "auto")
+    assert (smoked["failure_stage"], smoked["failure_kind"]) == (
+        "smoke", "smoke_failure")
+
+
+def test_passed_item_has_no_failure_taxonomy(monkeypatch):
+    _fake_rendered(monkeypatch)
+    monkeypatch.setattr(
+        eval_svc.sandbox_svc, "boot",
+        lambda files, database="auto": SimpleNamespace(id="0" * 32))
+    monkeypatch.setattr(eval_svc.sandbox_svc, "kill", lambda sid: True)
+    monkeypatch.setattr(eval_svc, "smoke_test",
+                        lambda sb, spec, rendered: [])
+    item = eval_svc._run_one(_entry(), _valid_spec(), None, "auto")
+    assert item["result"] == "passed"
+    assert item["failure_stage"] is None
+    assert item["failure_kind"] is None
+
+
+def _run_dict(items):
+    return {"ran_at": "2026-11-29", "mode": "fixtures", "total": len(items),
+            "passed": 0, "failed": 0, "skipped": 0, "spec_match_issues": 0,
+            "items": items}
+
+
+def _item(pid, result):
+    return {"id": pid, "result": result, "stages": {}, "spec_match": [],
+            "failures": [], "ms": 0, "failure_stage": None,
+            "failure_kind": None}
+
+
+def test_save_and_load_run_round_trip(tmp_path):
+    result = _run_dict([_item("a", "passed"), _item("b", "failed")])
+    saved = eval_svc.save_run(result, str(tmp_path / "runs"))
+    assert saved.endswith("2026-11-29-fixtures.json")
+    assert eval_svc.load_run(saved) == result
+
+
+def test_compare_runs_finds_regressions_fixes_and_skips():
+    previous = _run_dict([_item("a", "passed"), _item("b", "failed"),
+                          _item("c", "passed"), _item("d", "passed")])
+    current = _run_dict([_item("a", "failed"), _item("b", "passed"),
+                         _item("c", "skipped"), _item("e", "passed")])
+    diff = eval_svc.compare_runs(previous, current)
+    assert diff["regressions"] == ["a"]
+    assert diff["fixes"] == ["b"]
+    assert diff["newly_skipped"] == ["c"]
+    assert diff["new_prompts"] == ["e"]
+    assert diff["removed_prompts"] == ["d"]
+
+
+def test_compare_runs_identical_is_empty():
+    run = _run_dict([_item("a", "passed")])
+    diff = eval_svc.compare_runs(run, run)
+    assert all(not v for v in diff.values())
+
+
+def test_main_saves_run_and_reports_regression(monkeypatch, tmp_path, capsys):
+    previous = _run_dict([_item("a", "passed")])
+    prev_path = tmp_path / "prev.json"
+    prev_path.write_text(json.dumps(previous))
+    current = _run_dict([_item("a", "failed")])
+    current.update({"passed": 0, "failed": 1, "skipped": 0})
+    monkeypatch.setattr(
+        eval_svc, "run_eval",
+        lambda corpus, fixtures, only=None, database="auto": current)
+    monkeypatch.setattr(eval_svc, "write_report", lambda result, path: None)
+    runs_dir = tmp_path / "runs"
+    assert eval_svc.main(["--corpus", "c.jsonl", "--runs-dir", str(runs_dir),
+                          "--compare", str(prev_path)]) == 1
+    assert (runs_dir / "2026-11-29-fixtures.json").exists()
+    out = capsys.readouterr().out
+    assert "1 regressions" in out
+    assert "regressions: a" in out
