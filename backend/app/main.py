@@ -4,7 +4,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import generate, sandbox, specs
+from app.routers import feedback, generate, sandbox, specs
 
 app = FastAPI(title="Spec2Run API", version="0.1.0")
 
@@ -23,6 +23,7 @@ app.add_middleware(
 app.include_router(specs.router)
 app.include_router(generate.router)
 app.include_router(sandbox.router)
+app.include_router(feedback.router)
 
 
 @app.get("/health")
