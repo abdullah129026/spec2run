@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, FileCode2, FileText, Github, RotateCcw } from "lucide-react";
 import { downloadZip, generateCode } from "@/lib/api";
 import { effectiveFiles, useSpec2RunStore } from "@/lib/store";
+import FeedbackControl from "./FeedbackControl";
 import GithubDialog from "./GithubDialog";
 
 const Editor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
@@ -37,6 +38,7 @@ function repoSlug(spec: Record<string, unknown>): string {
 export default function CodeTab() {
   const versions = useSpec2RunStore((s) => s.versions);
   const spec = useSpec2RunStore((s) => s.spec);
+  const prompt = useSpec2RunStore((s) => s.prompt);
   const auth = useSpec2RunStore((s) => s.auth);
   const setVersionFiles = useSpec2RunStore((s) => s.setVersionFiles);
   const setEditedFile = useSpec2RunStore((s) => s.setEditedFile);
@@ -95,6 +97,11 @@ export default function CodeTab() {
       setZipBusy(false);
     }
   }
+
+  // What the feedback names as the prompt: the generation prompt when
+  // there is one, otherwise the version label (an imported spec has no
+  // prompt, but its generated service still deserves the control).
+  const reportPrompt = prompt.trim() || version.label;
 
   const editedCount = Object.keys(version.edits).length;
   const fileNames = files ? Object.keys(files) : [];
@@ -257,6 +264,15 @@ export default function CodeTab() {
           auth={auth}
           defaultRepo={repoSlug(spec)}
           onClose={() => setDialogOpen(false)}
+        />
+      )}
+
+      {/* Opt-in tester feedback on the generated service result. Only
+          once the code exists, and only with something to report on. */}
+      {files && reportPrompt && (
+        <FeedbackControl
+          prompt={reportPrompt}
+          spec={spec as Record<string, unknown>}
         />
       )}
     </div>

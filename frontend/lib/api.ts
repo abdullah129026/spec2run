@@ -141,6 +141,26 @@ export interface GithubPushResult {
   url: string;
 }
 
+export type FeedbackOutcome = "worked" | "broke" | "wrong_output";
+export type FeedbackStage = "spec" | "validate" | "render" | "boot" | "smoke";
+
+export interface FeedbackPayload {
+  outcome: FeedbackOutcome;
+  prompt: string;
+  stage?: FeedbackStage;
+  failure_note?: string;
+  consent_fixture?: boolean;
+  // Sent only with fixture consent, so a consented failure can become
+  // an eval fixture. Never sent otherwise.
+  spec?: Record<string, unknown>;
+}
+
+export function submitFeedback(
+  payload: FeedbackPayload,
+): Promise<{ id: string }> {
+  return postJson("/feedback", payload) as unknown as Promise<{ id: string }>;
+}
+
 export function pushToGithub(
   spec: Record<string, unknown>,
   token: string,
