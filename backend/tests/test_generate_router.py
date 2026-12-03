@@ -47,6 +47,16 @@ def test_zip_rejects_invalid_spec():
     assert r.status_code == 422
 
 
+def test_zip_rejects_breakout_title():
+    """A title that would break out of the rendered app.py string
+    literal is refused at the API, not just in the validator: the
+    generated service must never contain attacker code."""
+    spec = {**BOOKSTORE, "info": {**BOOKSTORE["info"],
+                                  "title": 'x"); import os; os.system("id"); _("y'}}
+    r = client.post("/generate/zip", json={"spec": spec})
+    assert r.status_code == 422
+
+
 def test_diff_specs_and_files():
     r = client.post(
         "/generate/diff", json={"old_spec": BOOKSTORE, "new_spec": REVIEW_STORE}

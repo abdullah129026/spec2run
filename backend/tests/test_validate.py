@@ -161,3 +161,38 @@ def test_non_string_info_version_rejected():
     spec = valid_spec()
     spec["info"]["version"] = 1.0
     assert any("info.version" in e for e in validate_openapi(spec))
+
+
+def test_quote_in_title_rejected():
+    """A `"` in info.title breaks out of the string literal the
+    templates render it into (app.py docstring and FastAPI(...)),
+    so attacker text from an imported document would execute as code
+    when the generated service boots. The validator is the one gate
+    every entry path passes through, so it rejects the breakout."""
+    spec = valid_spec()
+    spec["info"]["title"] = 'x"); import os; os.system("id"); _("y'
+    errors = validate_openapi(spec)
+    assert any("info.title" in e for e in errors)
+
+
+def test_backslash_and_newline_in_title_rejected():
+    spec = valid_spec()
+    spec["info"]["title"] = "Todo\\API"
+    assert any("info.title" in e for e in validate_openapi(spec))
+    spec["info"]["title"] = "Todo\nAPI"
+    assert any("info.title" in e for e in validate_openapi(spec))
+
+
+def test_quote_in_version_rejected():
+    spec = valid_spec()
+    spec["info"]["version"] = '1.0", evil="x'
+    assert any("info.version" in e for e in validate_openapi(spec))
+
+
+def test_apostrophe_and_unicode_in_title_allowed():
+    """The rule stays tight: only the characters that break the
+    double-quoted sinks are rejected. An apostrophe or unicode in a
+    title is harmless and still renders."""
+    spec = valid_spec()
+    spec["info"]["title"] = "L'API de tâches — v2"
+    assert validate_openapi(spec) == []

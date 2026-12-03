@@ -51,6 +51,21 @@ def validate_openapi(doc: dict) -> list[str]:
         version = info.get("version")
         if not isinstance(version, str) or not version:
             errors.append("'info.version' must be a non-empty string")
+        # A quote, backslash, or control character in title/version
+        # breaks out of the string literal the templates render them
+        # into (the app.py docstring and FastAPI(title=..., version=...)),
+        # so attacker text from an imported document would execute as
+        # code when the generated service boots. Reject here: the
+        # validator is the one gate every entry path (LLM draft,
+        # import, /generate) passes through.
+        for field in ("title", "version"):
+            value = info.get(field)
+            if (isinstance(value, str)
+                    and ('"' in value or "\\" in value
+                         or any(ord(ch) < 0x20 for ch in value))):
+                errors.append(
+                    f"'info.{field}' must not contain quotes, "
+                    "backslashes, or control characters")
 
     paths = doc.get("paths")
     if not isinstance(paths, dict) or not paths:
