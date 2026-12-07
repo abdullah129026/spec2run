@@ -5,6 +5,7 @@ import { Check, Upload } from "lucide-react";
 import { backendAlive, generateSpec, patchSpec, refineSpec } from "@/lib/api";
 import { useSpec2RunStore } from "@/lib/store";
 import ImportDialog from "./ImportDialog";
+import ThemeToggle from "./ThemeToggle";
 
 const EXAMPLES = [
   "Create an API for a bookstore with books, authors, and orders. Books have title and price. I need JWT auth.",
@@ -149,11 +150,13 @@ export default function PromptStudio() {
               : "Describe the API you want in plain English."}
           </p>
         </div>
-        <span
-          role="status"
-          className="flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-800 px-2.5 py-1 text-[11px] text-zinc-500"
-          title="Whether the backend's live sandbox is reachable right now"
-        >
+        <div className="flex shrink-0 items-center gap-2">
+          <ThemeToggle />
+          <span
+            role="status"
+            className="flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-800 px-2.5 py-1 text-[11px] text-zinc-500"
+            title="Whether the backend's live sandbox is reachable right now"
+          >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
               sandboxLive ? "bg-emerald-400" : "bg-zinc-600"
@@ -164,7 +167,8 @@ export default function PromptStudio() {
             : sandboxLive
               ? "sandbox live"
               : "sandbox offline"}
-        </span>
+          </span>
+        </div>
       </div>
 
       <textarea
