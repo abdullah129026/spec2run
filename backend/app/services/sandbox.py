@@ -9,12 +9,15 @@ goes when the pool is full (SANDBOX_MAX, default 8).
 This is process-level isolation, not a container: the child binds
 127.0.0.1 and gets a scrubbed environment (no *KEY*/*TOKEN*/*SECRET* in
 its env), but it runs as the same user. Right for demos and evals of our
-own generated code; not a boundary for untrusted code.
+own generated code; not a boundary for untrusted code. One hard limit
+does apply: the child runs under rlimits (item 3), so a runaway service
+cannot eat the host's CPU, memory, processes, or disk.
 """
 
 import hashlib
 import os
 import re
+import resource
 import secrets
 import shutil
 import socket
@@ -57,6 +60,19 @@ BOOT_TIMEOUT = 30
 MAX_PROXY_BYTES = 10 * 1024 * 1024
 LOG_READ_BYTES = 1024 * 1024  # read at most the last 1 MB of child output
 
+# Child resource caps (v2 item 3): the sandbox runs as the same OS user
+# as this API, so rlimits are the only thing stopping one runaway
+# service from eating the host. A normal generated service boots at
+# ~30 MB virtual and a few hundred ms of CPU; 120 CPU-seconds is a
+# generous budget for an hour of demo traffic, and 256 MB of address
+# space leaves room for FastAPI plus SQLAlchemy while killing a hog
+# that tries to allocate hundreds of MB. Module constants so tests can
+# shrink them.
+CHILD_CPU_SECONDS = 120
+CHILD_MEMORY_BYTES = 256 * 1024 * 1024
+CHILD_MAX_PROCS = 256
+CHILD_MAX_FILE_BYTES = 64 * 1024 * 1024
+
 # env vars carrying these hints never cross into the child
 _SECRET_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
 _HOP_HEADERS = {
@@ -67,6 +83,26 @@ _HOP_HEADERS = {
 # Loopback traffic to the child must never go through an egress proxy
 # (httpx honors proxy env vars by default; the child isn't reachable via one).
 _loopback = httpx.Client(trust_env=False, timeout=30)
+
+
+def _child_limits():
+    """preexec_fn for the sandbox child: cap CPU, memory, processes,
+    and file writes so one runaway service cannot take the host down.
+
+    Runs in the child after fork, before exec, so it only makes
+    setrlimit calls (no locks, no allocation). Soft equals hard: the
+    first excess kills the child instead of warning it. RLIMIT_NPROC
+    counts the whole user's tasks, so 256 leaves room for the API
+    process plus the pool of 8 children.
+    """
+    resource.setrlimit(resource.RLIMIT_CPU,
+                       (CHILD_CPU_SECONDS, CHILD_CPU_SECONDS))
+    resource.setrlimit(resource.RLIMIT_AS,
+                       (CHILD_MEMORY_BYTES, CHILD_MEMORY_BYTES))
+    resource.setrlimit(resource.RLIMIT_NPROC,
+                       (CHILD_MAX_PROCS, CHILD_MAX_PROCS))
+    resource.setrlimit(resource.RLIMIT_FSIZE,
+                       (CHILD_MAX_FILE_BYTES, CHILD_MAX_FILE_BYTES))
 
 
 def _sandbox_root() -> str:
@@ -131,6 +167,15 @@ def _child_env(database_url: str) -> dict[str, str]:
             "JWT_SECRET": secrets.token_hex(32),
             "PYTHONUNBUFFERED": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            # glibc reserves 64 MB of virtual address space per malloc
+            # arena, and a threaded uvicorn child grows arenas with its
+            # threads: with the default arena count that reservation
+            # alone blows past the RLIMIT_AS cap below and the child
+            # aborts at startup. One arena keeps the reservation at
+            # 64 MB, so the cap measures real allocations, not the
+            # allocator's address-space bookkeeping. A demo service
+            # does not need arena parallelism.
+            "MALLOC_ARENA_MAX": "1",
         }
     )
     return env
@@ -279,6 +324,11 @@ def boot(files: dict[str, str], database: str = "auto") -> Sandbox:
                     stdout=lf,
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,
+                    # The preexec_fn only calls setrlimit
+                    # (async-signal-safe syscalls, no locks); the unsafe
+                    # case is non-signal-safe code, which _child_limits
+                    # never runs.
+                    preexec_fn=_child_limits,  # noqa: PLW1509
                 )
             try:
                 _wait_healthy(port, proc)

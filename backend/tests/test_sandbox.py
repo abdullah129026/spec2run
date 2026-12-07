@@ -572,3 +572,91 @@ def test_boot_failure_with_neon_branch_deletes_branch(monkeypatch, tmp_path, fas
     assert len(spawned) == 1
     assert deleted == ["br-7"]
     assert not any((tmp_path / "boxes").iterdir())
+
+
+HOG_APP = '''
+async def app(scope, receive, send):
+    assert scope["type"] == "http"
+    if scope["path"] == "/hog":
+        # One 200 MB allocation: past the 128 MB test cap, so this raises
+        # MemoryError inside the handler instead of eating host RAM.
+        blob = bytearray(200_000_000)
+        body = b'{"allocated": %d}' % len(blob)
+    else:
+        body = b'{"status": "ok"}'
+    await send({"type": "http.response.start", "status": 200,
+                "headers": [(b"content-type", b"application/json")]})
+    await send({"type": "http.response.body", "body": body})
+'''
+
+SPIN_APP = '''
+async def app(scope, receive, send):
+    assert scope["type"] == "http"
+    if scope["path"] == "/spin":
+        while True:
+            pass
+    body = b'{"status": "ok"}'
+    await send({"type": "http.response.start", "status": 200,
+                "headers": [(b"content-type", b"application/json")]})
+    await send({"type": "http.response.body", "body": body})
+'''
+
+
+def test_child_limits_kill_memory_hog(monkeypatch):
+    """v2 item 3 slice 1: the address-space cap makes a 200 MB
+    allocation fail inside the child instead of growing into the host."""
+    monkeypatch.setattr(sandbox, "CHILD_MEMORY_BYTES", 64 * 1024 * 1024)
+    proc = subprocess.run(
+        [sys.executable, "-c", "bytearray(200_000_000)"],
+        preexec_fn=sandbox._child_limits,
+        capture_output=True, timeout=30, check=False,
+    )
+    assert proc.returncode != 0
+    assert b"MemoryError" in proc.stderr
+
+
+def test_child_limits_kill_cpu_hog(monkeypatch):
+    """v2 item 3 slice 1: the CPU cap kills a spinning child instead of
+    letting it burn a core forever. Without the cap this would run
+    until the 15 s timeout; with it, it dies in about a second."""
+    monkeypatch.setattr(sandbox, "CHILD_CPU_SECONDS", 1)
+    start = time.monotonic()
+    proc = subprocess.run(
+        [sys.executable, "-c", "while True: pass"],
+        preexec_fn=sandbox._child_limits,
+        capture_output=True, timeout=15, check=False,
+    )
+    assert time.monotonic() - start < 10
+    assert proc.returncode != 0
+
+
+def test_sandbox_memory_hog_is_contained(fast_boot, monkeypatch):
+    """v2 item 3 slice 1: a booted sandbox whose handler allocates past
+    the cap answers 500 for that request, and the sandbox stays alive
+    and healthy afterwards — the limit contained the hog."""
+    monkeypatch.setattr(sandbox, "CHILD_MEMORY_BYTES", 128 * 1024 * 1024)
+    sb = sandbox.boot({"app.py": HOG_APP, "requirements.txt": ""})
+    try:
+        r = sandbox.proxy(sb, "GET", "hog", "", {}, b"")
+        assert r.status_code == 500
+        assert sb.process.poll() is None  # child survived the hog
+        r = sandbox.proxy(sb, "GET", "health", "", {}, b"")
+        assert r.status_code == 200 and r.json() == {"status": "ok"}
+    finally:
+        sandbox.kill(sb.id)
+
+
+def test_sandbox_cpu_hog_dies_cleanly(fast_boot, monkeypatch):
+    """v2 item 3 slice 1: a booted sandbox whose handler spins forever
+    is killed by the CPU cap, and the proxy reports a clean failure
+    instead of hanging on the dead child."""
+    monkeypatch.setattr(sandbox, "CHILD_CPU_SECONDS", 3)
+    sb = sandbox.boot({"app.py": SPIN_APP, "requirements.txt": ""})
+    try:
+        start = time.monotonic()
+        with pytest.raises(sandbox.SandboxError, match="sandbox unreachable"):
+            sandbox.proxy(sb, "GET", "spin", "", {}, b"")
+        assert time.monotonic() - start < 15  # never a hung proxy
+        assert sb.process.poll() is not None  # the cap killed the child
+    finally:
+        sandbox.kill(sb.id)
