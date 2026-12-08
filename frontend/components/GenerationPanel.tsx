@@ -5,6 +5,7 @@ import { useSpec2RunStore } from "@/lib/store";
 import CodeTab from "./CodeTab";
 import DiffTab from "./DiffTab";
 import SwaggerTab from "./SwaggerTab";
+import { Skeleton } from "./ui/skeleton";
 
 const TAB_EXAMPLES: Record<string, string> = {
   Swagger: "Create an API for a bookstore with books, authors, and orders.",
@@ -38,7 +39,7 @@ export default function GenerationPanel() {
       <div
         role="tablist"
         aria-label="Output views"
-        className="flex gap-1 border-b border-zinc-800 px-4"
+        className="flex gap-1 border-b border-line px-4"
       >
         {tabs.map((t) => (
           <button
@@ -47,10 +48,10 @@ export default function GenerationPanel() {
             onClick={() => setTab(t)}
             aria-selected={tab === t}
             role="tab"
-            className={`px-4 py-3 text-sm ${
+            className={`px-4 py-3 text-sm transition-colors ${
               tab === t
-                ? "border-b-2 border-indigo-500 text-zinc-100"
-                : "text-zinc-500 hover:text-zinc-300"
+                ? "border-b-2 border-accent text-ink"
+                : "text-ink-faint hover:text-ink"
             }`}
           >
             {t}
@@ -60,50 +61,50 @@ export default function GenerationPanel() {
 
       {(tab === "Swagger" || tab === "Code") && status === "loading" && (
         <div aria-hidden className="flex flex-col gap-3 p-6">
-          <div className="h-8 w-1/3 animate-pulse rounded bg-zinc-800" />
-          <div className="h-12 animate-pulse rounded bg-zinc-800" />
-          <div className="h-12 animate-pulse rounded bg-zinc-800" />
-          <div className="h-12 w-2/3 animate-pulse rounded bg-zinc-800" />
+          <Skeleton className="h-8 w-1/3" />
+          <Skeleton className="h-12" />
+          <Skeleton className="h-12" />
+          <Skeleton className="h-12 w-2/3" />
         </div>
       )}
 
       {status === "error" && error && tab !== "Diff" && (
         <div className="flex flex-1 items-center justify-center p-8" role="alert">
-          <div className="max-w-sm rounded-md border border-red-900/60 bg-red-950/30 p-4 text-center">
-            <p className="text-sm font-medium text-red-300">Generation failed</p>
-            <p className="mt-1 text-xs leading-relaxed text-red-400">{error}</p>
+          <div className="max-w-sm rounded-md border border-danger/40 bg-danger/10 p-4 text-center">
+            <p className="text-sm font-medium text-danger">Generation failed</p>
+            <p className="mt-1 text-xs leading-relaxed text-danger">{error}</p>
           </div>
         </div>
       )}
 
       {tab === "Swagger" && hasContent && (
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 animate-fade-in">
           <SwaggerTab />
         </div>
       )}
 
       {tab === "Code" && hasContent && (
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 animate-fade-in">
           <CodeTab />
         </div>
       )}
 
       {tab === "Diff" && hasContent && (
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 animate-fade-in">
           <DiffTab />
         </div>
       )}
 
       {!hasContent && status === "idle" && (
         <div className="flex flex-1 items-center justify-center p-8">
-          <div className="max-w-sm text-center">
-            <p className="text-sm leading-relaxed text-zinc-500">
+          <div className="max-w-sm animate-fade-up text-center">
+            <p className="text-sm leading-relaxed text-ink-faint">
               {TAB_NOTES[tab] ?? TAB_NOTES.Swagger}
             </p>
             <button
               type="button"
               onClick={() => setPrompt(TAB_EXAMPLES[tab] ?? TAB_EXAMPLES.Swagger)}
-              className="mt-4 rounded-md border border-zinc-800 p-3 text-left text-xs leading-relaxed text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+              className="mt-4 rounded-md border border-line p-3 text-left text-xs leading-relaxed text-ink-dim transition-colors hover:border-line-2 hover:text-ink"
             >
               {TAB_EXAMPLES[tab] ?? TAB_EXAMPLES.Swagger}
             </button>
