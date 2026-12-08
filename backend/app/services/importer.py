@@ -36,26 +36,57 @@ def _public_url(raw: str) -> str:
     return raw
 
 
+def _read_capped(resp: httpx.Response) -> bytes:
+    """Read a streamed body, aborting past the import cap.
+
+    The old code let httpx.get buffer the whole document and only then
+    checked its length, so a 300 MB document cost ~300 MB of API memory
+    before the 2 MB rejection ran. Reading chunk by chunk stops at the
+    chunk that crosses the cap.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in resp.iter_bytes():
+        total += len(chunk)
+        if total > MAX_IMPORT_BYTES:
+            raise ValueError("document too large (limit 2 MB)")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _fetch_guarded(url: str) -> httpx.Response:
     """GET a URL with the SSRF guard applied to every redirect hop.
 
     httpx follows redirects automatically, which would let a public URL
     bounce to an internal host and bypass _public_url entirely; so
     redirects are followed manually here and each hop is re-checked.
+    The body is streamed with a cap (see _read_capped); a redirect hop
+    only needs its headers, and the final response is read capped.
     """
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         _public_url(current)
-        resp = httpx.get(
-            current, timeout=FETCH_TIMEOUT, follow_redirects=False,
+        with httpx.stream(
+            "GET", current, timeout=FETCH_TIMEOUT, follow_redirects=False,
             headers={"User-Agent": "Spec2Run/0.1"},
-        )
-        if resp.status_code not in (301, 302, 303, 307, 308):
-            return resp
-        location = resp.headers.get("location")
-        if not location:
-            return resp
-        current = urljoin(current, location)
+        ) as resp:
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                resp.raise_for_status()
+                return httpx.Response(
+                    status_code=resp.status_code,
+                    headers=resp.headers,
+                    content=_read_capped(resp),
+                    request=resp.request,
+                )
+            location = resp.headers.get("location")
+            if not location:
+                return httpx.Response(
+                    status_code=resp.status_code,
+                    headers=resp.headers,
+                    content=_read_capped(resp),
+                    request=resp.request,
+                )
+            current = urljoin(current, location)
     raise ValueError("too many redirects fetching import URL")
 
 
@@ -82,8 +113,6 @@ def import_openapi(url: str | None = None, content: str | None = None) -> dict:
     if url:
         resp = _fetch_guarded(url)
         resp.raise_for_status()
-        if len(resp.content) > MAX_IMPORT_BYTES:
-            raise ValueError("document too large (limit 2 MB)")
         text = resp.text
     else:
         if len(content.encode()) > MAX_IMPORT_BYTES:

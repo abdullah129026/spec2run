@@ -63,48 +63,60 @@ def _fake_dns(monkeypatch):
     )
 
 
+class _FakeStream:
+    """Minimal httpx streaming-response stand-in for _fetch_guarded."""
+
+    def __init__(self, status_code=200, headers=None, chunks=()):
+        self.status_code = status_code
+        self.headers = headers or {}
+        self._chunks = list(chunks)
+        self.read_bytes = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def iter_bytes(self):
+        for chunk in self._chunks:
+            self.read_bytes += len(chunk)
+            yield chunk
+
+    def raise_for_status(self):
+        pass
+
+    @property
+    def request(self):
+        return httpx.Request("GET", "https://example.com/swagger.json")
+
+
 def test_import_url_fetch(monkeypatch):
     _fake_dns(monkeypatch)
-    class FakeResp:
-        status_code = 200
-        headers = {}
-        content = json.dumps(GOOD).encode()
-        text = json.dumps(GOOD)
-
-        def raise_for_status(self):
-            pass
-
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: FakeResp())
+    body = json.dumps(GOOD).encode()
+    monkeypatch.setattr(
+        httpx, "stream",
+        lambda *a, **k: _FakeStream(chunks=[body]))
     doc = importer.import_openapi(url="https://example.com/swagger.json")
     assert doc["info"]["title"] == "Books"
 
 
 def test_import_url_oversize(monkeypatch):
+    """Security pass 2026-12-08 (F2): the 2 MB fetch cap is enforced
+    while streaming, not after buffering: the read stops at the chunk
+    that crosses the cap."""
     _fake_dns(monkeypatch)
-    class FakeResp:
-        status_code = 200
-        headers = {}
-        content = b"x" * (importer.MAX_IMPORT_BYTES + 1)
-
-        def raise_for_status(self):
-            pass
-
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: FakeResp())
+    one_mb = b"x" * (1024 * 1024)
+    big = _FakeStream(chunks=[one_mb] * 3)
+    monkeypatch.setattr(httpx, "stream", lambda *a, **k: big)
     with pytest.raises(ValueError, match="too large"):
         importer.import_openapi(url="https://example.com/big.json")
+    # The 3rd chunk crosses 2 MB, so it is the last one pulled.
+    assert big.read_bytes == 3 * 1024 * 1024
 
 
 def _redirect_resp(location):
-    class FakeResp:
-        status_code = 302
-        headers = {"location": location}
-        content = b""
-        text = ""
-
-        def raise_for_status(self):
-            pass
-
-    return FakeResp()
+    return _FakeStream(status_code=302, headers={"location": location})
 
 
 def _fake_dns_loopback_aware(monkeypatch):
@@ -123,12 +135,12 @@ def test_import_redirect_to_internal_blocked(monkeypatch):
     _fake_dns_loopback_aware(monkeypatch)
     calls = []
 
-    def fake_get(url, **kwargs):
+    def fake_stream(method, url, **kwargs):
         calls.append(url)
         assert kwargs.get("follow_redirects") is False
         return _redirect_resp("http://127.0.0.1/admin")
 
-    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(httpx, "stream", fake_stream)
     with pytest.raises(ValueError, match="rejected"):
         importer.import_openapi(url="https://example.com/swagger.json")
     assert calls == ["https://example.com/swagger.json"]
@@ -138,22 +150,13 @@ def test_import_redirect_to_public_followed(monkeypatch):
     _fake_dns(monkeypatch)
     seen = []
 
-    class Final:
-        status_code = 200
-        headers = {}
-        content = json.dumps(GOOD).encode()
-        text = json.dumps(GOOD)
-
-        def raise_for_status(self):
-            pass
-
-    def fake_get(url, **kwargs):
+    def fake_stream(method, url, **kwargs):
         seen.append(url)
         if url == "https://example.com/swagger.json":
             return _redirect_resp("https://cdn.example.com/swagger.json")
-        return Final()
+        return _FakeStream(chunks=[json.dumps(GOOD).encode()])
 
-    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(httpx, "stream", fake_stream)
     doc = importer.import_openapi(url="https://example.com/swagger.json")
     assert doc["info"]["title"] == "Books"
     assert seen == ["https://example.com/swagger.json",
@@ -163,10 +166,10 @@ def test_import_redirect_to_public_followed(monkeypatch):
 def test_import_too_many_redirects(monkeypatch):
     _fake_dns(monkeypatch)
 
-    def fake_get(url, **kwargs):
+    def fake_stream(method, url, **kwargs):
         return _redirect_resp("https://example.com/loop")
 
-    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(httpx, "stream", fake_stream)
     with pytest.raises(ValueError, match="too many redirects"):
         importer.import_openapi(url="https://example.com/swagger.json")
 
@@ -211,19 +214,12 @@ def test_fetch_redirect_without_location_returns_response(monkeypatch):
     """A redirect status with no location header ends the fetch: the
     response is returned as-is instead of looping."""
     _fake_dns(monkeypatch)
-
-    class NoLocation:
-        status_code = 302
-        headers = {}
-        content = b""
-        text = ""
-
-        def raise_for_status(self):
-            pass
-
-    resp = NoLocation()
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: resp)
-    assert importer._fetch_guarded("https://example.com/swagger.json") is resp
+    monkeypatch.setattr(
+        httpx, "stream",
+        lambda *a, **k: _FakeStream(status_code=302))
+    resp = importer._fetch_guarded("https://example.com/swagger.json")
+    assert resp.status_code == 302
+    assert resp.content == b""
 
 
 def test_parse_rejects_non_object_document():
