@@ -120,6 +120,17 @@ def test_proxy_rejects_oversized_body(monkeypatch):
     assert called == [], "oversized body must never reach the sandbox"
 
 
+def test_request_body_cap_rejects_before_routing(monkeypatch):
+    """Security pass 2026-12-08 (F1): the transport-level body cap
+    rejects on Content-Length before any route reads the body. A
+    10 MB+ import body is a 413 from the middleware, not a 422 from
+    the importer's own 2 MB check after parsing."""
+    big = "x" * (10 * 1024 * 1024 + 1)
+    r = client.post("/specs/import", json={"content": big})
+    assert r.status_code == 413
+    assert "10 MB" in r.json()["detail"]
+
+
 def test_proxy_sandbox_error_is_502(monkeypatch):
     box = _box()
     monkeypatch.setattr(sandbox_svc, "get", lambda sid: box)

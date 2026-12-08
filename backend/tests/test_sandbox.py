@@ -170,6 +170,33 @@ def _fake_sandbox(exit_code=None):
     )
 
 
+class _StreamResponse:
+    """Minimal httpx streaming-response stand-in for proxy() tests."""
+
+    def __init__(self, chunks, status_code=200, headers=None):
+        self.status_code = status_code
+        self.headers = headers or {}
+        self._chunks = list(chunks)
+        self.read_bytes = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def iter_bytes(self):
+        for chunk in self._chunks:
+            self.read_bytes += len(chunk)
+            yield chunk
+
+    @property
+    def request(self):
+        import httpx
+
+        return httpx.Request("GET", "http://127.0.0.1:18080/health")
+
+
 def test_proxy_rejects_exited_sandbox():
     """Proxying to a child that already died must fail cleanly instead
     of dialing a dead port."""
@@ -188,24 +215,26 @@ def test_proxy_wraps_unreachable_child(monkeypatch):
     def _boom(*args, **kwargs):
         raise httpx.ConnectError("refused", request=None)
 
-    monkeypatch.setattr(sandbox._loopback, "request", _boom)
+    monkeypatch.setattr(sandbox._loopback, "stream", _boom)
     with pytest.raises(sandbox.SandboxError, match="sandbox unreachable"):
         sandbox.proxy(sb, "GET", "health", "", {}, b"")
 
 
 def test_proxy_rejects_oversize_response(monkeypatch):
-    """A child answering with more than 10 MB must be rejected, not
-    buffered into the API response."""
-
-    class _BigResponse:
-        content = b"x" * (sandbox.MAX_PROXY_BYTES + 1)
-
+    """A child answering with more than 10 MB must be rejected, and the
+    response must be streamed with a cap, not buffered whole first:
+    the read stops at the chunk that crosses the cap."""
+    one_mb = b"x" * (1024 * 1024)
+    big = _StreamResponse([one_mb] * 12)
     monkeypatch.setattr(
-        sandbox._loopback, "request",
-        lambda *args, **kwargs: _BigResponse())
+        sandbox._loopback, "stream",
+        lambda *args, **kwargs: big)
     sb = _fake_sandbox()
     with pytest.raises(sandbox.SandboxError, match="exceeded 10 MB"):
         sandbox.proxy(sb, "GET", "health", "", {}, b"")
+    # 11 MB read: the 11th chunk crosses the 10 MB cap, the 12th is
+    # never pulled. The old code buffered all 12 MB before checking.
+    assert big.read_bytes == 11 * 1024 * 1024
 
 
 def test_read_tail_missing_file_returns_empty():
@@ -476,17 +505,15 @@ def test_proxy_forwards_query_string(monkeypatch):
     sb = _fake_sandbox()
     seen = {}
 
-    class _OkResponse:
-        content = b"{}"
-
     def _capture(method, url, **kwargs):
         seen["method"] = method
         seen["url"] = url
-        return _OkResponse()
+        return _StreamResponse([b"{}"])
 
-    monkeypatch.setattr(sandbox._loopback, "request", _capture)
-    sandbox.proxy(sb, "GET", "search", "q=books&page=2", {}, b"")
+    monkeypatch.setattr(sandbox._loopback, "stream", _capture)
+    r = sandbox.proxy(sb, "GET", "search", "q=books&page=2", {}, b"")
     assert seen["url"] == "http://127.0.0.1:18080/search?q=books&page=2"
+    assert r.status_code == 200 and r.json() == {}
 
 
 def test_sweeper_reaps_expired_sandbox(monkeypatch, tmp_path):

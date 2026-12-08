@@ -420,9 +420,24 @@ def proxy(
         k: v for k, v in headers.items() if k.lower() not in _HOP_HEADERS
     }
     try:
-        r = _loopback.request(method, url, content=body or None, headers=fwd)
+        # Stream the child response with a cap: the old code buffered
+        # the whole body with _loopback.request and only then checked
+        # its length, so a 200 MB child response cost ~400 MB of API
+        # memory before the 10 MB rejection ever ran.
+        with _loopback.stream(method, url, content=body or None,
+                              headers=fwd) as r:
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in r.iter_bytes():
+                total += len(chunk)
+                if total > MAX_PROXY_BYTES:
+                    raise SandboxError("sandbox response exceeded 10 MB")
+                chunks.append(chunk)
+            return httpx.Response(
+                status_code=r.status_code,
+                headers=r.headers,
+                content=b"".join(chunks),
+                request=r.request,
+            )
     except httpx.HTTPError as e:
         raise SandboxError(f"sandbox unreachable: {e}")
-    if len(r.content) > MAX_PROXY_BYTES:
-        raise SandboxError("sandbox response exceeded 10 MB")
-    return r
