@@ -6,7 +6,7 @@ import PromptStudio from "@/components/PromptStudio";
 export default function Home() {
   return (
     <main className="flex h-screen">
-      <section className="w-[420px] shrink-0 border-r border-zinc-800">
+      <section className="w-[420px] shrink-0 border-r border-line">
         <PromptStudio />
       </section>
       <section className="min-w-0 flex-1">

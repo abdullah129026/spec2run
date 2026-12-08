@@ -6,6 +6,10 @@ import { backendAlive, generateSpec, patchSpec, refineSpec } from "@/lib/api";
 import { useSpec2RunStore } from "@/lib/store";
 import ImportDialog from "./ImportDialog";
 import ThemeToggle from "./ThemeToggle";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Skeleton } from "./ui/skeleton";
 
 const EXAMPLES = [
   "Create an API for a bookstore with books, authors, and orders. Books have title and price. I need JWT auth.",
@@ -144,7 +148,7 @@ export default function PromptStudio() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-lg font-semibold">Spec2Run</h1>
-          <p className="mt-1 text-sm text-zinc-400">
+          <p className="mt-1 text-sm text-ink-faint">
             {patchMode
               ? "Describe a change to the current API."
               : "Describe the API you want in plain English."}
@@ -154,19 +158,19 @@ export default function PromptStudio() {
           <ThemeToggle />
           <span
             role="status"
-            className="flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-800 px-2.5 py-1 text-[11px] text-zinc-500"
+            className="flex shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-faint"
             title="Whether the backend's live sandbox is reachable right now"
           >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              sandboxLive ? "bg-emerald-400" : "bg-zinc-600"
-            }`}
-          />
-          {sandboxLive === null
-            ? "checking sandbox"
-            : sandboxLive
-              ? "sandbox live"
-              : "sandbox offline"}
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                sandboxLive ? "bg-ok" : "bg-ink-faint"
+              }`}
+            />
+            {sandboxLive === null
+              ? "checking sandbox"
+              : sandboxLive
+                ? "sandbox live"
+                : "sandbox offline"}
           </span>
         </div>
       </div>
@@ -188,7 +192,7 @@ export default function PromptStudio() {
         rows={6}
         disabled={busy}
         aria-label="API description"
-        className="w-full rounded-md border border-zinc-800 bg-zinc-900 p-3 text-sm outline-none placeholder:text-zinc-600 focus:border-indigo-600 disabled:opacity-60"
+        className="w-full rounded-md border border-line bg-surface p-3 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-accent focus:ring-1 focus:ring-accent disabled:opacity-60"
       />
 
       <div className="flex flex-wrap items-center gap-2">
@@ -196,82 +200,84 @@ export default function PromptStudio() {
           type="button"
           onClick={() => setAuth(!auth)}
           aria-pressed={auth}
-          className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
+          className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
             auth
-              ? "border-indigo-500 bg-indigo-600/15 text-indigo-300"
-              : "border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
+              ? "border-accent bg-accent-tint text-accent-deep"
+              : "border-line-2 text-ink-dim hover:border-ink-faint hover:text-ink"
           }`}
         >
           {auth && <Check size={12} />}
           JWT auth
         </button>
-        <span
-          className="rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-500"
+        <Badge
+          variant="secondary"
           title="Postgres is the only database for now"
         >
           Postgres
-        </span>
-        <span
-          className="rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-500"
-          title="FastAPI is the only stack for now"
-        >
+        </Badge>
+        <Badge variant="secondary" title="FastAPI is the only stack for now">
           Python
-        </span>
+        </Badge>
       </div>
 
-      <button
+      <Button
         type="button"
         onClick={generate}
-        disabled={!prompt.trim() || busy}
-        className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+        disabled={!prompt.trim()}
+        loading={busy}
+        className="w-full"
       >
         {busy ? "Generating…" : patchMode ? "Update API" : "Generate API"}
-      </button>
+      </Button>
 
       {patchMode && (
-        <button
+        <Button
           type="button"
+          variant="link"
+          size="sm"
           onClick={resetAll}
-          className="self-start text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-300"
+          className="self-start px-0"
         >
           Start a new API instead
-        </button>
+        </Button>
       )}
 
       {busy && (
         <div aria-hidden className="flex flex-col gap-2">
-          <div className="h-4 animate-pulse rounded bg-zinc-800" />
-          <div className="h-4 w-5/6 animate-pulse rounded bg-zinc-800" />
-          <div className="h-4 w-2/3 animate-pulse rounded bg-zinc-800" />
+          <Skeleton className="h-4" />
+          <Skeleton className="h-4 w-5/6" />
+          <Skeleton className="h-4 w-2/3" />
         </div>
       )}
 
       {status === "error" && error && (
         <div
           role="alert"
-          className="rounded-md border border-red-900/60 bg-red-950/30 p-3"
+          className="rounded-md border border-danger/40 bg-danger/10 p-3"
         >
-          <p className="text-xs leading-relaxed text-red-400">{error}</p>
-          <button
+          <p className="text-xs leading-relaxed text-danger">{error}</p>
+          <Button
             type="button"
+            variant="link"
+            size="sm"
             onClick={retry}
-            className="mt-2 text-xs font-medium text-red-300 underline underline-offset-2 hover:text-red-200"
+            className="mt-2 px-0 text-danger"
           >
             Retry
-          </button>
+          </Button>
         </div>
       )}
 
       {questions.length > 0 && (
-        <div className="rounded-md border border-amber-900/60 bg-amber-950/20 p-3">
-          <p className="mb-2 text-xs font-medium text-amber-300">
+        <div className="rounded-md border border-warn/40 bg-warn/10 p-3">
+          <p className="mb-2 text-xs font-medium text-warn">
             The spec engine needs a little more detail:
           </p>
           <div className="flex flex-col gap-2">
             {questions.map((q, i) => (
               <label key={i} className="block">
-                <span className="mb-1 block text-xs text-zinc-400">{q}</span>
-                <input
+                <span className="mb-1 block text-xs text-ink-dim">{q}</span>
+                <Input
                   value={answers[i] ?? ""}
                   onChange={(e) => {
                     const next = [...answers];
@@ -281,24 +287,25 @@ export default function PromptStudio() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter") sendAnswers();
                   }}
-                  className="w-full rounded-md border border-zinc-800 bg-zinc-900 p-2 text-xs outline-none focus:border-indigo-600"
+                  className="h-8 text-xs"
                 />
               </label>
             ))}
           </div>
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={sendAnswers}
             disabled={busy || answers.every((a) => !a.trim())}
-            className="mt-3 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+            className="mt-3"
           >
             Send answers
-          </button>
+          </Button>
         </div>
       )}
 
       <div>
-        <p className="mb-2 text-xs uppercase tracking-wide text-zinc-500">
+        <p className="mb-2 text-xs uppercase tracking-wide text-ink-faint">
           Try an example
         </p>
         <div className="flex flex-col gap-2">
@@ -307,7 +314,7 @@ export default function PromptStudio() {
               key={ex}
               type="button"
               onClick={() => setPrompt(ex)}
-              className="rounded-md border border-zinc-800 p-3 text-left text-xs leading-relaxed text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+              className="rounded-md border border-line p-3 text-left text-xs leading-relaxed text-ink-dim transition-colors hover:border-line-2 hover:text-ink"
             >
               {ex}
             </button>
@@ -315,14 +322,16 @@ export default function PromptStudio() {
         </div>
       </div>
 
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         onClick={() => setImportOpen(true)}
-        className="flex items-center justify-center gap-2 rounded-md border border-zinc-800 px-4 py-2 text-xs text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+        className="w-full"
       >
         <Upload size={14} />
         or import an OpenAPI file/URL
-      </button>
+      </Button>
 
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
     </div>
