@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { FileDiff } from "lucide-react";
 import { diffVersions, type DiffResult } from "@/lib/api";
 import { useSpec2RunStore } from "@/lib/store";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 
 function compact(v: unknown): string {
   const s = JSON.stringify(v);
@@ -22,11 +24,11 @@ function countDiff(diff: string): { added: number; removed: number } {
 }
 
 function DiffLine({ line }: { line: string }) {
-  let cls = "text-zinc-400";
-  if (line.startsWith("+++") || line.startsWith("---")) cls = "text-zinc-500";
-  else if (line.startsWith("@@")) cls = "text-indigo-300";
-  else if (line.startsWith("+")) cls = "bg-emerald-500/10 text-emerald-300";
-  else if (line.startsWith("-")) cls = "bg-red-500/10 text-red-300";
+  let cls = "text-ink-faint";
+  if (line.startsWith("+++") || line.startsWith("---")) cls = "text-ink-faint";
+  else if (line.startsWith("@@")) cls = "text-accent-deep";
+  else if (line.startsWith("+")) cls = "bg-ok/10 text-ok";
+  else if (line.startsWith("-")) cls = "bg-danger/10 text-danger";
   // Header lines are shown in full: stripping their marker turned
   // "+++ b/app.py" into "++ b/app.py". Only content lines drop the
   // +/- marker, which the gutter already shows.
@@ -92,13 +94,13 @@ export default function DiffTab() {
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
-      <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2.5">
-        <span className="text-xs text-zinc-500">Compare</span>
+      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <span className="text-xs text-ink-faint">Compare</span>
         <select
           value={baseIdx}
           onChange={(e) => setBaseIdx(Number(e.target.value))}
           aria-label="Base version"
-          className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-200 outline-none focus:border-indigo-600"
+          className="rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-ink outline-none focus:border-accent"
         >
           {versions.slice(0, -1).map((v, i) => (
             <option key={v.id} value={i}>
@@ -106,39 +108,41 @@ export default function DiffTab() {
             </option>
           ))}
         </select>
-        <span className="text-xs text-zinc-600">←</span>
-        <span className="rounded-md border border-indigo-500/40 bg-indigo-600/15 px-2 py-1 font-mono text-xs text-indigo-300">
+        <span className="text-xs text-ink-faint">←</span>
+        <span className="rounded-md border border-accent/40 bg-accent-tint px-2 py-1 font-mono text-xs text-accent-deep">
           v{latest.id} — {latest.label}
         </span>
       </div>
 
       {loading && (
         <div aria-hidden className="flex flex-col gap-3 p-6">
-          <div className="h-6 w-1/4 animate-pulse rounded bg-zinc-800" />
-          <div className="h-24 animate-pulse rounded bg-zinc-800" />
-          <div className="h-24 animate-pulse rounded bg-zinc-800" />
+          <Skeleton className="h-6 w-1/4" />
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
         </div>
       )}
 
       {error && (
         <div className="flex flex-1 items-center justify-center p-8" role="alert">
-          <div className="max-w-sm rounded-md border border-red-900/60 bg-red-950/30 p-4 text-center">
-            <p className="text-sm font-medium text-red-300">Diff failed</p>
-            <p className="mt-1 text-xs leading-relaxed text-red-400">{error}</p>
-            <button
+          <div className="max-w-sm rounded-md border border-danger/40 bg-danger/10 p-4 text-center">
+            <p className="text-sm font-medium text-danger">Diff failed</p>
+            <p className="mt-1 text-xs leading-relaxed text-danger/80">{error}</p>
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
+              className="mt-3"
               onClick={() => setRetryTick((t) => t + 1)}
-              className="mt-3 text-xs font-medium text-red-300 underline underline-offset-2 hover:text-red-200"
             >
               Retry
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
       {!loading && !error && empty && (
         <div className="flex flex-1 items-center justify-center p-8">
-          <p className="max-w-sm text-center text-sm text-zinc-500">
+          <p className="max-w-sm text-center text-sm text-ink-faint">
             No changes between v{base?.id} and v{latest.id} — the specs and
             rendered files are identical.
           </p>
@@ -149,10 +153,10 @@ export default function DiffTab() {
         <div className="p-4">
           {diff.spec_changes.length > 0 && (
             <section aria-label="Spec changes">
-              <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">
+              <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-faint">
                 Spec changes ({diff.spec_changes.length})
               </h2>
-              <ul className="mb-6 overflow-hidden rounded-md border border-zinc-800">
+              <ul className="mb-6 overflow-hidden rounded-md border border-line">
                 {diff.spec_changes.map((c, i) => {
                   const kind =
                     c.old_value === null
@@ -162,29 +166,29 @@ export default function DiffTab() {
                         : "changed";
                   const color =
                     kind === "added"
-                      ? "text-emerald-300"
+                      ? "text-ok"
                       : kind === "removed"
-                        ? "text-red-300"
-                        : "text-amber-300";
+                        ? "text-danger"
+                        : "text-warn";
                   return (
                     <li
                       key={i}
-                      className="border-b border-zinc-800/60 px-3 py-2 last:border-0"
+                      className="border-b border-line/60 px-3 py-2 last:border-0"
                     >
                       <span className={`mr-2 text-[10px] font-medium uppercase ${color}`}>
                         {kind}
                       </span>
-                      <code className="font-mono text-xs text-zinc-200">
+                      <code className="font-mono text-xs text-ink">
                         {c.path}
                       </code>
                       <div className="mt-1 font-mono text-[11px] leading-relaxed">
                         {c.old_value !== null && (
-                          <span className="text-red-400/80">
+                          <span className="text-danger/80">
                             − {compact(c.old_value)}
                           </span>
                         )}
                         {c.new_value !== null && (
-                          <span className="block text-emerald-400/80">
+                          <span className="block text-ok/80">
                             + {compact(c.new_value)}
                           </span>
                         )}
@@ -197,21 +201,21 @@ export default function DiffTab() {
           )}
 
           <section aria-label="File changes">
-            <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">
+            <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-faint">
               Files changed ({fileEntries.length})
             </h2>
             <div className="flex flex-col gap-4">
               {fileEntries.map(({ path, diff: d, added, removed }) => (
                 <div
                   key={path}
-                  className="overflow-hidden rounded-md border border-zinc-800"
+                  className="overflow-hidden rounded-md border border-line"
                 >
-                  <div className="flex items-center gap-2 border-b border-zinc-800 bg-[#101013] px-3 py-2">
-                    <FileDiff size={14} className="shrink-0 text-zinc-500" />
-                    <code className="font-mono text-xs text-zinc-200">{path}</code>
+                  <div className="flex items-center gap-2 border-b border-line bg-elevated px-3 py-2">
+                    <FileDiff size={14} className="shrink-0 text-ink-faint" />
+                    <code className="font-mono text-xs text-ink">{path}</code>
                     <span className="ml-auto font-mono text-[11px]">
-                      <span className="text-emerald-400">+{added}</span>{" "}
-                      <span className="text-red-400">−{removed}</span>
+                      <span className="text-ok">+{added}</span>{" "}
+                      <span className="text-danger">−{removed}</span>
                     </span>
                   </div>
                   <div className="overflow-x-auto py-2 font-mono text-[12px] leading-5">
