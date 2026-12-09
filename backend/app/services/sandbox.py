@@ -261,7 +261,11 @@ def boot(files: dict[str, str], database: str = "auto") -> Sandbox:
     """Write the rendered files to a temp dir and boot them under uvicorn.
 
     Returns the registered Sandbox. Raises SandboxError with the cause
-    (and the child's last log lines) when the service won't start.
+    (and the child's last log lines) when the service won't start. A
+    child that crashes during boot gets one clean retry on a fresh
+    port; a port that was grabbed meanwhile gets up to three tries.
+    Either way a failed boot removes the box dir and raises, never a
+    hung proxy.
     """
     if "app.py" not in files:
         raise SandboxError("nothing to boot: rendered files have no app.py")
@@ -312,8 +316,10 @@ def boot(files: dict[str, str], database: str = "auto") -> Sandbox:
     log = _log_path(box_dir)
     proc = None
     port = 0
+    port_conflicts = 0
+    health_retries = 0
     try:
-        for _ in range(3):  # retry if something else grabbed our port first
+        while True:
             port = _free_port()
             with open(log, "a") as lf:
                 proc = subprocess.Popen(
@@ -342,12 +348,21 @@ def boot(files: dict[str, str], database: str = "auto") -> Sandbox:
                 proc.wait()
                 proc = None
                 tail = "\n".join(_read_tail(log, 20)).lower()
-                if "address already in use" not in tail:
-                    raise SandboxError(
-                        "service failed to boot: " + " | ".join(_read_tail(log, 8))
-                    )
-        else:
-            raise SandboxError("could not bind a free loopback port after 3 tries")
+                if "address already in use" in tail:
+                    port_conflicts += 1
+                    if port_conflicts >= 3:
+                        raise SandboxError(
+                            "could not bind a free loopback port after 3 tries")
+                    continue  # retry on a fresh port
+                if health_retries < 1:
+                    # One clean retry on a crashed child: a flaky boot
+                    # gets a second chance, a broken service still
+                    # fails cleanly after it.
+                    health_retries += 1
+                    continue
+                raise SandboxError(
+                    "service failed to boot: " + " | ".join(_read_tail(log, 8))
+                )
     except SandboxError:
         shutil.rmtree(box_dir, ignore_errors=True)
         if branch_id:

@@ -458,9 +458,10 @@ def test_boot_retries_port_conflict_then_succeeds(monkeypatch, fast_boot):
     assert sandbox.get(sb.id) is sb
 
 
-def test_boot_other_failure_aborts_without_retry(monkeypatch, tmp_path, fast_boot):
-    """A boot failure that is not a port conflict fails at once: no
-    retry, the child is reaped, and the sandbox dir is removed."""
+def test_boot_retries_crashed_child_once_then_fails(monkeypatch, tmp_path, fast_boot):
+    """A child that crashes during boot gets exactly one clean retry;
+    when the retry crashes too, the boot fails cleanly: the child is
+    reaped and the sandbox dir is removed (v2 item 3)."""
     spawned = _fake_popen_factory(monkeypatch)
 
     def _dead(port, proc):
@@ -473,9 +474,33 @@ def test_boot_other_failure_aborts_without_retry(monkeypatch, tmp_path, fast_boo
                          "ModuleNotFoundError: no module named 'nope'"])
     with pytest.raises(sandbox.SandboxError, match="service failed to boot"):
         sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
-    assert len(spawned) == 1
-    assert spawned[0].killed is True
+    assert len(spawned) == 2
+    assert all(p.killed for p in spawned)
     assert not any((tmp_path / "boxes").iterdir())
+
+
+def test_boot_retries_crashed_child_then_succeeds(monkeypatch, fast_boot):
+    """A first boot that crashes and a second that comes up healthy is
+    a booted sandbox, not a failed one."""
+    spawned = _fake_popen_factory(monkeypatch)
+    attempts = {"n": 0}
+
+    def _flaky(port, proc):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise sandbox.SandboxError("service exited during boot (code 1)")
+
+    monkeypatch.setattr(sandbox, "_wait_healthy", _flaky)
+    monkeypatch.setattr(
+        sandbox, "_read_tail",
+        lambda path, n: ["Traceback (most recent call last):",
+                         "ModuleNotFoundError: no module named 'nope'"])
+    sb = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    assert attempts["n"] == 2
+    assert len(spawned) == 2
+    assert spawned[0].killed is True  # crashed first attempt reaped
+    assert spawned[1].killed is False
+    assert sandbox.get(sb.id) is sb
 
 
 def test_boot_gives_up_after_three_port_conflicts(monkeypatch, tmp_path, fast_boot):
@@ -596,7 +621,7 @@ def test_boot_failure_with_neon_branch_deletes_branch(monkeypatch, tmp_path, fas
     with pytest.raises(sandbox.SandboxError, match="service failed to boot"):
         sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""},
                      database="neon")
-    assert len(spawned) == 1
+    assert len(spawned) == 2  # crashed child retried once, then failed
     assert deleted == ["br-7"]
     assert not any((tmp_path / "boxes").iterdir())
 
