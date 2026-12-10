@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { pushToGithub } from "@/lib/api";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 interface Props {
   spec: Record<string, unknown>;
@@ -59,43 +61,39 @@ export default function GithubDialog({ spec, auth, defaultRepo, onClose }: Props
       aria-label="Push to GitHub"
     >
       <div
-        className="w-full max-w-md rounded-lg border border-zinc-800 bg-[#101013] p-5"
+        className="w-full max-w-md rounded-lg border border-line-2 bg-surface/95 shadow-xl backdrop-blur-md animate-fade-in p-5"
         onClick={(e) => e.stopPropagation()}
       >
         {result ? (
           <div>
-            <p className="text-sm font-medium text-zinc-100">Pushed to GitHub</p>
-            <p className="mt-2 font-mono text-xs text-zinc-400">{result.repo}</p>
+            <p className="text-sm font-medium text-ink">Pushed to GitHub</p>
+            <p className="mt-2 font-mono text-xs text-ink-dim">{result.repo}</p>
             <a
               href={result.url}
               target="_blank"
               rel="noreferrer"
-              className="mt-3 inline-block rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+              className={buttonVariants({ variant: "primary", className: "mt-3" })}
             >
               Open repository
             </a>
-            <button
-              type="button"
-              onClick={onClose}
-              className="ml-2 rounded-md border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:border-zinc-500"
-            >
+            <Button type="button" variant="outline" onClick={onClose} className="ml-2">
               Close
-            </button>
+            </Button>
           </div>
         ) : (
           <form onSubmit={submit}>
-            <p className="text-sm font-medium text-zinc-100">Push to GitHub</p>
-            <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+            <p className="text-sm font-medium text-ink">Push to GitHub</p>
+            <p className="mt-1 text-xs leading-relaxed text-ink-faint">
               Creates a repo under your account and pushes the generated
               service. Your token is sent to the backend for this request
               only — it is never stored or logged.
             </p>
 
             <label className="mt-4 block">
-              <span className="mb-1 block text-xs text-zinc-400">
+              <span className="mb-1 block text-xs text-ink-dim">
                 Repository name
               </span>
-              <input
+              <Input
                 value={repo}
                 onChange={(e) => setRepo(e.target.value)}
                 pattern="[A-Za-z0-9._-]+"
@@ -103,44 +101,44 @@ export default function GithubDialog({ spec, auth, defaultRepo, onClose }: Props
                 required
                 maxLength={100}
                 autoFocus
-                className="w-full rounded-md border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs outline-none focus:border-indigo-600"
+                className="font-mono text-xs"
               />
             </label>
 
             <label className="mt-3 block">
-              <span className="mb-1 block text-xs text-zinc-400">
+              <span className="mb-1 block text-xs text-ink-dim">
                 Personal access token{" "}
-                <span className="text-zinc-600">(classic, repo scope)</span>
+                <span className="text-ink-faint">(classic, repo scope)</span>
               </span>
-              <input
+              <Input
                 type="password"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 required
                 autoComplete="off"
                 placeholder="ghp_…"
-                className="w-full rounded-md border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs outline-none focus:border-indigo-600"
+                className="font-mono text-xs"
               />
             </label>
 
             <label className="mt-3 block">
-              <span className="mb-1 block text-xs text-zinc-400">
-                Description <span className="text-zinc-600">(optional)</span>
+              <span className="mb-1 block text-xs text-ink-dim">
+                Description <span className="text-ink-faint">(optional)</span>
               </span>
-              <input
+              <Input
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={300}
-                className="w-full rounded-md border border-zinc-800 bg-zinc-900 p-2 text-xs outline-none focus:border-indigo-600"
+                className="text-xs"
               />
             </label>
 
-            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-ink-dim">
               <input
                 type="checkbox"
                 checked={isPrivate}
                 onChange={(e) => setIsPrivate(e.target.checked)}
-                className="accent-indigo-600"
+                className="accent-accent"
               />
               Private repository
             </label>
@@ -148,27 +146,19 @@ export default function GithubDialog({ spec, auth, defaultRepo, onClose }: Props
             {error && (
               <p
                 role="alert"
-                className="mt-3 rounded-md border border-red-900/60 bg-red-950/30 p-2 text-xs leading-relaxed text-red-400"
+                className="mt-3 rounded-md border border-danger/40 bg-danger/10 p-2 text-xs leading-relaxed text-danger"
               >
                 {error}
               </p>
             )}
 
             <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-md border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:border-zinc-500"
-              >
+              <Button type="button" variant="outline" onClick={onClose}>
                 Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !repo.trim() || !token.trim()}
-                className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-              >
+              </Button>
+              <Button type="submit" loading={busy} disabled={!repo.trim() || !token.trim()}>
                 {busy ? "Pushing…" : "Push"}
-              </button>
+              </Button>
             </div>
           </form>
         )}
