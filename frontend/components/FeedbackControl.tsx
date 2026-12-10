@@ -6,6 +6,7 @@ import {
   type FeedbackOutcome,
   type FeedbackStage,
 } from "@/lib/api";
+import { Button } from "@/components/ui/button";
 
 // Opt-in tester feedback on a generated service result (Spec2Run v2
 // item 2). Sends only outcome, prompt, stage reached, an optional
@@ -81,13 +82,13 @@ export default function FeedbackControl({ prompt, spec }: Props) {
 
   if (sent) {
     return (
-      <div className="border-t border-zinc-800 px-4 py-3">
-        <p className="text-xs text-zinc-300">
+      <div className="border-t border-line px-4 py-3">
+        <p className="text-xs text-ink-dim">
           Thanks, feedback recorded.
           <button
             type="button"
             onClick={reset}
-            className="ml-2 text-xs font-medium text-indigo-400 underline underline-offset-2 hover:text-indigo-300"
+            className="ml-2 text-xs font-medium text-accent-deep underline underline-offset-2 hover:underline"
           >
             Send another
           </button>
@@ -97,8 +98,8 @@ export default function FeedbackControl({ prompt, spec }: Props) {
   }
 
   return (
-    <div className="border-t border-zinc-800 px-4 py-3">
-      <p className="text-xs font-medium text-zinc-300">
+    <div className="border-t border-line px-4 py-3">
+      <p className="text-xs font-medium text-ink">
         Did this service work for you?
       </p>
 
@@ -109,10 +110,10 @@ export default function FeedbackControl({ prompt, spec }: Props) {
             type="button"
             onClick={() => setOutcome(o.value)}
             aria-pressed={outcome === o.value}
-            className={`rounded-md border px-2.5 py-1.5 text-xs ${
+            className={`rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
               outcome === o.value
-                ? "border-indigo-500 bg-indigo-600/20 text-zinc-100"
-                : "border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
+                ? "border-accent bg-accent-tint text-ink"
+                : "border-line-2 text-ink-dim hover:border-ink-faint hover:text-ink"
             }`}
           >
             {o.label}
@@ -121,17 +122,17 @@ export default function FeedbackControl({ prompt, spec }: Props) {
       </div>
 
       {outcome && (
-        <div className="mt-3">
+        <div className="mt-3 animate-fade-in">
           {needsStage && (
             <label className="block">
-              <span className="mb-1 block text-xs text-zinc-400">
+              <span className="mb-1 block text-xs text-ink-dim">
                 Where did it get stuck?
               </span>
               <select
                 value={stage}
                 onChange={(e) => setStage(e.target.value as FeedbackStage | "")}
                 required
-                className="w-full max-w-xs rounded-md border border-zinc-800 bg-zinc-900 p-2 text-xs text-zinc-200 outline-none focus:border-indigo-600"
+                className="h-9 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-xs text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
               >
                 <option value="" disabled>
                   Pick a stage
@@ -146,9 +147,9 @@ export default function FeedbackControl({ prompt, spec }: Props) {
           )}
 
           <label className="mt-3 block">
-            <span className="mb-1 block text-xs text-zinc-400">
+            <span className="mb-1 block text-xs text-ink-dim">
               What happened?{" "}
-              <span className="text-zinc-600">(optional)</span>
+              <span className="text-ink-faint">(optional)</span>
             </span>
             <textarea
               value={note}
@@ -160,24 +161,24 @@ export default function FeedbackControl({ prompt, spec }: Props) {
                   ? "e.g. the service returned 500 on boot"
                   : "Anything worth noting"
               }
-              className="w-full max-w-md rounded-md border border-zinc-800 bg-zinc-900 p-2 text-xs text-zinc-200 outline-none focus:border-indigo-600"
+              className="w-full max-w-md rounded-md border border-line bg-surface p-2.5 text-xs text-ink outline-none placeholder:text-ink-faint focus:border-accent focus:ring-1 focus:ring-accent"
             />
           </label>
 
           {needsStage && (
-            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-ink-dim">
               <input
                 type="checkbox"
                 checked={consent}
                 onChange={(e) => setConsent(e.target.checked)}
-                className="accent-indigo-600"
+                className="accent-accent"
               />
               Allow this failure to become a test case (shares the spec,
               nothing about you)
             </label>
           )}
 
-          <p className="mt-3 text-[11px] leading-relaxed text-zinc-600">
+          <p className="mt-3 text-[11px] leading-relaxed text-ink-faint">
             No personal data is collected. The note above is the only free
             text.
           </p>
@@ -185,28 +186,19 @@ export default function FeedbackControl({ prompt, spec }: Props) {
           {error && (
             <p
               role="alert"
-              className="mt-2 rounded-md border border-red-900/60 bg-red-950/30 p-2 text-xs leading-relaxed text-red-400"
+              className="mt-2 rounded-md border border-danger/40 bg-danger/10 p-2 text-xs leading-relaxed text-danger"
             >
               {error}
             </p>
           )}
 
           <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={onSend}
-              disabled={!canSend}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-            >
+            <Button type="button" size="sm" onClick={onSend} loading={busy} disabled={!canSend}>
               {busy ? "Sending…" : "Send feedback"}
-            </button>
-            <button
-              type="button"
-              onClick={reset}
-              className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-500"
-            >
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={reset}>
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       )}
