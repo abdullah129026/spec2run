@@ -92,6 +92,38 @@ def test_pool_evicts_oldest(fast_boot, monkeypatch):
     assert sandbox.get(second.id) is second
 
 
+def test_pool_evicts_least_recently_used_not_oldest(fast_boot, monkeypatch):
+    """Fair eviction (v2 item 3): a sandbox in active use survives a
+    pool-full boot even when it was created first; the idle one goes."""
+    monkeypatch.setattr(sandbox, "MAX_SANDBOXES", 2)
+    active = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    idle = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    # Pin the clocks so the test does not depend on boot timing: active
+    # is older but was just used through the proxy, idle never was.
+    active.created_at = idle.created_at - 100
+    idle.last_used_at = active.last_used_at - 100
+    r = sandbox.proxy(active, "GET", "health", "", {}, b"")
+    assert r.status_code == 200
+    third = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    assert sandbox.get(idle.id) is None  # evicted: least recently used
+    assert sandbox.get(active.id) is active
+    assert sandbox.get(third.id) is third
+
+
+def test_pool_evicts_expired_before_live(fast_boot, monkeypatch):
+    """An expired sandbox goes before a live one, even if the expired
+    one was used more recently."""
+    monkeypatch.setattr(sandbox, "MAX_SANDBOXES", 2)
+    expired = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    live = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    expired.expires_at = time.time() - 1
+    live.last_used_at = expired.last_used_at - 100
+    third = sandbox.boot({"app.py": TINY_APP, "requirements.txt": ""})
+    assert sandbox.get(expired.id) is None
+    assert sandbox.get(live.id) is live
+    assert sandbox.get(third.id) is third
+
+
 def _fake_subprocess_run(monkeypatch, pip_returncode=0, pip_stderr=""):
     """Fake subprocess.run: venv creation materializes a bin/python, pip
     install answers with the given return code."""

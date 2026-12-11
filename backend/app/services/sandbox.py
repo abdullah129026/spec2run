@@ -3,8 +3,10 @@
 Each sandbox gets its own database and a loopback-only port; HTTP reaches
 it exclusively through this API's proxy routes, so nothing outside can
 dial the child directly. Sandboxes die after SANDBOX_TTL_SECONDS
-(default 3600); a sweeper thread reaps the expired ones, and the oldest
-goes when the pool is full (SANDBOX_MAX, default 8).
+(default 3600); a sweeper thread reaps the expired ones, and when the
+pool is full (SANDBOX_MAX, default 8) the least recently used goes
+first, expired ones ahead of live ones, so an actively demoed sandbox
+is not killed just for being booted first.
 
 This is process-level isolation, not a container: the child binds
 127.0.0.1 and gets a scrubbed environment (no *KEY*/*TOKEN*/*SECRET* in
@@ -48,6 +50,9 @@ class Sandbox:
     branch_id: str | None  # Neon branch id; deleted on kill
     expires_at: float
     created_at: float = field(default_factory=time.time)
+    # Last successful proxy call; pool eviction is least-recently-used,
+    # not oldest-first (v2 item 3 fair eviction).
+    last_used_at: float = field(default_factory=time.time)
 
 
 REGISTRY: dict[str, Sandbox] = {}
@@ -383,9 +388,13 @@ def boot(files: dict[str, str], database: str = "auto") -> Sandbox:
     )
     with _lock:
         _start_sweeper()
-        while len(REGISTRY) >= MAX_SANDBOXES:  # pool full: oldest goes
-            oldest = min(REGISTRY.values(), key=lambda s: s.created_at)
-            _kill_locked(oldest.id)
+        while len(REGISTRY) >= MAX_SANDBOXES:  # pool full: LRU goes
+            now = time.time()
+            victim = min(
+                REGISTRY.values(),
+                key=lambda s: (s.expires_at > now, s.last_used_at,
+                               s.created_at))
+            _kill_locked(victim.id)
         REGISTRY[sid] = sb
     return sb
 
@@ -448,6 +457,7 @@ def proxy(
                 if total > MAX_PROXY_BYTES:
                     raise SandboxError("sandbox response exceeded 10 MB")
                 chunks.append(chunk)
+            sb.last_used_at = time.time()
             return httpx.Response(
                 status_code=r.status_code,
                 headers=r.headers,
