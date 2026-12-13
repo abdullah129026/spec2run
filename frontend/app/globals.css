@@ -118,11 +118,34 @@ body {
   }
 }
 
-/* ---- swagger-ui dark reskin: zinc + mono + one indigo accent, no green ---- */
+/* ---- swagger-ui dark stage (his call, 2026-12-13) ----
+ * The API reference stays dark in both app themes, a deliberate stage
+ * inside the shell (PRISM scene precedent). The stage scope re-pins the
+ * dark token values, so every rule below reads the design tokens and
+ * renders identically whether the app is in light or dark. Zinc +
+ * JetBrains Mono + one indigo accent, no green, no gradients. */
+.spec2run-swagger {
+  color-scheme: dark;
+  --s2r-canvas: 9 9 11;
+  --s2r-surface: 24 24 27;
+  --s2r-elevated: 39 39 42;
+  --s2r-accent: 94 106 210;
+  --s2r-accent-deep: 139 147 232;
+  --s2r-accent-tint: 35 38 74;
+  --s2r-on-accent: 255 255 255;
+  --s2r-ink: 244 244 245;
+  --s2r-ink-dim: 212 212 216;
+  --s2r-ink-faint: 161 161 170;
+  --s2r-line: 39 39 42;
+  --s2r-line-2: 63 63 70;
+  --s2r-ok: 52 211 153;
+  --s2r-warn: 252 211 77;
+  --s2r-danger: 248 113 113;
+}
 .spec2run-swagger .swagger-ui {
   font-family: inherit;
-  color: #d4d4d8;
-  background: #09090b;
+  color: rgb(var(--s2r-ink-dim));
+  background: rgb(var(--s2r-canvas));
 }
 .spec2run-swagger .swagger-ui .info .title,
 .spec2run-swagger .swagger-ui .info hgroup.main a,
@@ -130,8 +153,12 @@ body {
 .spec2run-swagger .swagger-ui h2,
 .spec2run-swagger .swagger-ui h3,
 .spec2run-swagger .swagger-ui h4,
-.spec2run-swagger .swagger-ui .model-title {
-  color: #f4f4f5;
+.spec2run-swagger .swagger-ui h5,
+.spec2run-swagger .swagger-ui .model-title,
+.spec2run-swagger .swagger-ui .opblock-section-header h4,
+.spec2run-swagger .swagger-ui .tab li button.tablinks,
+.spec2run-swagger .swagger-ui section.models h4 {
+  color: rgb(var(--s2r-ink));
 }
 .spec2run-swagger .swagger-ui .info,
 .spec2run-swagger .swagger-ui .scheme-container,
@@ -139,15 +166,12 @@ body {
 .spec2run-swagger .swagger-ui .opblock .opblock-section-header,
 .spec2run-swagger .swagger-ui table thead tr th,
 .spec2run-swagger .swagger-ui .model-box {
-  background: #101013;
-  border-color: rgba(255, 255, 255, 0.07);
-}
-.spec2run-swagger .swagger-ui .opblock {
-  background: #101013;
-  border-color: rgba(255, 255, 255, 0.07);
+  background: rgb(var(--s2r-surface));
+  border-color: rgb(var(--s2r-line));
 }
 /* stock swagger-ui colors method blocks with equal-specificity selectors,
    so these are scoped one level deeper to win */
+.spec2run-swagger .swagger-ui .opblock,
 .spec2run-swagger .swagger-ui .opblock.opblock-get,
 .spec2run-swagger .swagger-ui .opblock.opblock-post,
 .spec2run-swagger .swagger-ui .opblock.opblock-put,
@@ -156,8 +180,8 @@ body {
 .spec2run-swagger .swagger-ui .opblock.opblock-head,
 .spec2run-swagger .swagger-ui .opblock.opblock-options,
 .spec2run-swagger .swagger-ui .opblock.opblock-trace {
-  background: #101013;
-  border-color: rgba(255, 255, 255, 0.07);
+  background: rgb(var(--s2r-surface));
+  border-color: rgb(var(--s2r-line));
 }
 .spec2run-swagger .swagger-ui .opblock.opblock-get .opblock-summary-method,
 .spec2run-swagger .swagger-ui .opblock.opblock-post .opblock-summary-method,
@@ -167,78 +191,192 @@ body {
 .spec2run-swagger .swagger-ui .opblock.opblock-head .opblock-summary-method,
 .spec2run-swagger .swagger-ui .opblock.opblock-options .opblock-summary-method,
 .spec2run-swagger .swagger-ui .opblock.opblock-trace .opblock-summary-method {
-  background: #5e6ad2;
-  border-color: #5e6ad2;
-  color: #fff;
+  background: rgb(var(--s2r-accent));
+  border-color: rgb(var(--s2r-accent));
+  color: rgb(var(--s2r-on-accent));
   text-shadow: none;
 }
 .spec2run-swagger .swagger-ui .opblock .opblock-summary {
   border-color: transparent;
 }
 .spec2run-swagger .swagger-ui .info .title small.version-stamp {
-  background-color: #27272a;
-  color: #a1a1aa;
+  background-color: rgb(var(--s2r-elevated));
+  color: rgb(var(--s2r-ink-faint));
 }
-.spec2run-swagger .swagger-ui .opblock .opblock-summary-path {
-  font-family: ui-monospace, "JetBrains Mono", Menlo, monospace;
+.spec2run-swagger .swagger-ui .opblock .opblock-summary-path,
+.spec2run-swagger .swagger-ui .opblock .opblock-summary-path__deprecated {
+  font-family: var(--font-jetbrains-mono), ui-monospace, Menlo, monospace;
   font-size: 12px;
-  color: #e4e4e7;
+  color: rgb(var(--s2r-ink));
 }
 .spec2run-swagger .swagger-ui .opblock .opblock-summary-method {
-  background: #5e6ad2;
-  color: #fff;
+  background: rgb(var(--s2r-accent));
+  color: rgb(var(--s2r-on-accent));
 }
-.spec2run-swagger .swagger-ui .opblock .opblock-summary-description {
-  color: #a1a1aa;
+.spec2run-swagger .swagger-ui .opblock .opblock-summary-description,
+.spec2run-swagger .swagger-ui .parameter__in,
+.spec2run-swagger .swagger-ui .parameter__deprecated,
+.spec2run-swagger .swagger-ui .prop-format,
+.spec2run-swagger .swagger-ui .response-col_links,
+.spec2run-swagger .swagger-ui .opblock-tag small,
+.spec2run-swagger .swagger-ui .info .base-url,
+.spec2run-swagger .swagger-ui .loading-container .loading:after {
+  color: rgb(var(--s2r-ink-faint));
 }
 .spec2run-swagger .swagger-ui .opblock-description-wrapper p,
 .spec2run-swagger .swagger-ui .opblock-body .opblock-description-wrapper p,
 .spec2run-swagger .swagger-ui .parameter__name,
 .spec2run-swagger .swagger-ui .parameter__type,
 .spec2run-swagger .swagger-ui .response-col_status,
+.spec2run-swagger .swagger-ui .response-col_description,
 .spec2run-swagger .swagger-ui .prop-type,
-.spec2run-swagger .swagger-ui .model {
-  color: #d4d4d8;
+.spec2run-swagger .swagger-ui .model,
+.spec2run-swagger .swagger-ui .markdown p,
+.spec2run-swagger .swagger-ui .renderedMarkdown p,
+.spec2run-swagger .swagger-ui .markdown li,
+.spec2run-swagger .swagger-ui .renderedMarkdown li,
+.spec2run-swagger .swagger-ui table tbody tr td,
+.spec2run-swagger .swagger-ui .info li,
+.spec2run-swagger .swagger-ui .info p,
+.spec2run-swagger .swagger-ui .info table,
+.spec2run-swagger .swagger-ui .scopes h2,
+.spec2run-swagger .swagger-ui label,
+.spec2run-swagger .swagger-ui .checkbox p {
+  color: rgb(var(--s2r-ink-dim));
 }
 .spec2run-swagger .swagger-ui .btn.try-out__btn,
 .spec2run-swagger .swagger-ui .btn.authorize,
 .spec2run-swagger .swagger-ui .btn.execute {
-  background: #5e6ad2;
-  border-color: #5e6ad2;
-  color: #fff;
+  background: rgb(var(--s2r-accent));
+  border-color: rgb(var(--s2r-accent));
+  color: rgb(var(--s2r-on-accent));
+}
+.spec2run-swagger .swagger-ui .btn {
+  border-color: rgb(var(--s2r-line-2));
+  color: rgb(var(--s2r-ink-dim));
+}
+.spec2run-swagger .swagger-ui .btn:hover {
+  border-color: rgb(var(--s2r-ink-faint));
+  color: rgb(var(--s2r-ink));
 }
 .spec2run-swagger .swagger-ui .btn.try-out__btn.cancel {
   background: transparent;
-  border-color: #71717a;
-  color: #a1a1aa;
+  border-color: rgb(var(--s2r-ink-faint));
+  color: rgb(var(--s2r-ink-faint));
 }
 .spec2run-swagger .swagger-ui input[type="text"],
 .spec2run-swagger .swagger-ui input[type="password"],
+.spec2run-swagger .swagger-ui input[type="email"],
+.spec2run-swagger .swagger-ui input[type="search"],
 .spec2run-swagger .swagger-ui textarea,
 .spec2run-swagger .swagger-ui select {
-  background: #18181b;
-  border-color: rgba(255, 255, 255, 0.07);
-  color: #e4e4e7;
-  font-family: ui-monospace, "JetBrains Mono", Menlo, monospace;
+  background: rgb(var(--s2r-elevated));
+  border-color: rgb(var(--s2r-line));
+  color: rgb(var(--s2r-ink));
+  font-family: var(--font-jetbrains-mono), ui-monospace, Menlo, monospace;
   font-size: 12px;
+}
+.spec2run-swagger .swagger-ui input[type="checkbox"] {
+  accent-color: rgb(var(--s2r-accent));
 }
 .spec2run-swagger .swagger-ui .opblock-body .responses-table,
 .spec2run-swagger .swagger-ui table.parameters,
 .spec2run-swagger .swagger-ui .model-box-control {
   background: transparent;
 }
+.spec2run-swagger .swagger-ui .responses-inner h4,
+.spec2run-swagger .swagger-ui .responses-inner h5,
+.spec2run-swagger .swagger-ui .opblock-body pre.microlight,
+.spec2run-swagger .swagger-ui .highlight-code > .microlight {
+  color: rgb(var(--s2r-ink-dim));
+}
+.spec2run-swagger .swagger-ui .opblock-body pre.microlight,
+.spec2run-swagger .swagger-ui .highlight-code {
+  background: rgb(var(--s2r-canvas));
+}
+.spec2run-swagger .swagger-ui .copy-to-clipboard,
+.spec2run-swagger .swagger-ui .download-contents {
+  background: rgb(var(--s2r-elevated));
+  color: rgb(var(--s2r-ink-dim));
+}
+.spec2run-swagger .swagger-ui .errors-wrapper {
+  background: rgb(var(--s2r-danger) / 0.1);
+  border-color: rgb(var(--s2r-danger) / 0.4);
+  color: rgb(var(--s2r-danger));
+}
 .spec2run-swagger .swagger-ui .dialog-ux .modal-ux {
-  background: #101013;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgb(var(--s2r-surface));
+  border: 1px solid rgb(var(--s2r-line));
 }
 .spec2run-swagger .swagger-ui .dialog-ux .modal-ux-header h3,
 .spec2run-swagger .swagger-ui .auth-container h4 {
-  color: #f4f4f5;
+  color: rgb(var(--s2r-ink));
 }
 .spec2run-swagger .swagger-ui .opblock-tag,
 .spec2run-swagger .swagger-ui .expand-operation {
-  color: #a1a1aa;
+  color: rgb(var(--s2r-ink-faint));
 }
 .spec2run-swagger .swagger-ui a {
-  color: #a5b4fc;
+  color: rgb(var(--s2r-accent-deep));
+}
+/* stock swagger-ui leftovers the screenshots caught: green lock icon,
+   blue tab underline and summary border, dim table headers */
+.spec2run-swagger .swagger-ui .btn.authorize svg {
+  fill: rgb(var(--s2r-on-accent));
+}
+.spec2run-swagger .swagger-ui .authorization__btn svg {
+  fill: rgb(var(--s2r-ink-faint));
+}
+.spec2run-swagger .swagger-ui .tab li {
+  color: rgb(var(--s2r-ink-faint));
+}
+.spec2run-swagger .swagger-ui .tab li.active {
+  color: rgb(var(--s2r-ink));
+}
+.spec2run-swagger .swagger-ui .tab li button.tablinks {
+  border-bottom: 3px solid transparent;
+}
+.spec2run-swagger .swagger-ui .tab li.active button.tablinks {
+  border-bottom-color: rgb(var(--s2r-accent));
+}
+.spec2run-swagger .swagger-ui .opblock.opblock-get .opblock-summary,
+.spec2run-swagger .swagger-ui .opblock.opblock-post .opblock-summary,
+.spec2run-swagger .swagger-ui .opblock.opblock-put .opblock-summary,
+.spec2run-swagger .swagger-ui .opblock.opblock-delete .opblock-summary,
+.spec2run-swagger .swagger-ui .opblock.opblock-patch .opblock-summary,
+.spec2run-swagger .swagger-ui .opblock.opblock-head .opblock-summary,
+.spec2run-swagger .swagger-ui .opblock.opblock-options .opblock-summary,
+.spec2run-swagger .swagger-ui .opblock.opblock-trace .opblock-summary {
+  border-color: rgb(var(--s2r-line));
+}
+.spec2run-swagger .swagger-ui table thead tr th,
+.spec2run-swagger .swagger-ui table thead tr td {
+  color: rgb(var(--s2r-ink-faint));
+  border-bottom-color: rgb(var(--s2r-line));
+}
+.spec2run-swagger .swagger-ui .dialog-ux .modal-ux-header {
+  border-bottom-color: rgb(var(--s2r-line));
+}
+.spec2run-swagger .swagger-ui .dialog-ux .modal-ux-content h4,
+.spec2run-swagger .swagger-ui .auth-container h4 code {
+  color: rgb(var(--s2r-ink-dim));
+}
+.spec2run-swagger .swagger-ui .btn.authorize svg {
+  color: rgb(var(--s2r-on-accent));
+}
+.spec2run-swagger .swagger-ui .opblock .tab-header .tab-item h4 {
+  color: rgb(var(--s2r-ink-faint));
+}
+.spec2run-swagger .swagger-ui .opblock .tab-header .tab-item.active h4 {
+  color: rgb(var(--s2r-ink));
+}
+.spec2run-swagger .swagger-ui .opblock.opblock-get .tab-header .tab-item.active h4 span:after,
+.spec2run-swagger .swagger-ui .opblock.opblock-post .tab-header .tab-item.active h4 span:after,
+.spec2run-swagger .swagger-ui .opblock.opblock-put .tab-header .tab-item.active h4 span:after,
+.spec2run-swagger .swagger-ui .opblock.opblock-delete .tab-header .tab-item.active h4 span:after,
+.spec2run-swagger .swagger-ui .opblock.opblock-patch .tab-header .tab-item.active h4 span:after,
+.spec2run-swagger .swagger-ui .opblock.opblock-head .tab-header .tab-item.active h4 span:after,
+.spec2run-swagger .swagger-ui .opblock.opblock-options .tab-header .tab-item.active h4 span:after,
+.spec2run-swagger .swagger-ui .opblock.opblock-trace .tab-header .tab-item.active h4 span:after {
+  background: rgb(var(--s2r-accent));
 }

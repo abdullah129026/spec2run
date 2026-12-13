@@ -9,7 +9,7 @@ export default function SwaggerTab() {
   if (!spec) return null;
 
   return (
-    <div className="spec2run-swagger h-full overflow-y-auto bg-[#09090b]">
+    <div className="spec2run-swagger h-full overflow-y-auto bg-canvas text-ink-dim">
       <SwaggerUI spec={spec} docExpansion="list" defaultModelsExpandDepth={1} />
     </div>
   );
