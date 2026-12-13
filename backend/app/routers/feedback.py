@@ -1,9 +1,11 @@
 """Opt-in feedback on a generated service result (Spec2Run v2 item 2)."""
 
 import json
+import os
+import secrets
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.routers.generate import MAX_SPEC_BYTES
@@ -46,7 +48,17 @@ def submit_feedback(req: FeedbackRequest):
     return {"id": record["id"]}
 
 
-@router.get("/report")
-def feedback_report():
-    """Where the testing session got stuck: counts plus every failure."""
+@router.get("/report", include_in_schema=False)
+def feedback_report(x_feedback_token: str | None = Header(default=None)):
+    """Where the testing session got stuck: counts plus every failure.
+
+    Owner-only: the report carries tester prompts and notes, so it
+    needs the SPEC2RUN_FEEDBACK_TOKEN env value in the
+    X-Feedback-Token header. Fails closed (401) when the env var is
+    unset, so a deploy without it exposes nothing.
+    """
+    expected = os.environ.get("SPEC2RUN_FEEDBACK_TOKEN")
+    if not expected or not x_feedback_token or not secrets.compare_digest(
+            x_feedback_token, expected):
+        raise HTTPException(status_code=401, detail="unauthorized")
     return feedback_svc.session_report(feedback_svc.load_feedback())

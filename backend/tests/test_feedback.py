@@ -19,9 +19,14 @@ from tests.test_slots import BOOKSTORE
 client = TestClient(app)
 
 
+TOKEN = "test-feedback-token"
+AUTH = {"X-Feedback-Token": TOKEN}
+
+
 @pytest.fixture(autouse=True)
 def _feedback_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("SPEC2RUN_FEEDBACK_DIR", str(tmp_path / "feedback"))
+    monkeypatch.setenv("SPEC2RUN_FEEDBACK_TOKEN", TOKEN)
 
 
 def _post(**overrides):
@@ -82,7 +87,7 @@ def test_report_counts_outcomes_and_names_stuck_points():
           failure_note="POST returned 201 but GET lost the row",
           prompt="library")
     _post(outcome="worked", prompt="pet store")
-    r = client.get("/feedback/report")
+    r = client.get("/feedback/report", headers=AUTH)
     assert r.status_code == 200
     report = r.json()
     assert report["total"] == 4
@@ -94,10 +99,34 @@ def test_report_counts_outcomes_and_names_stuck_points():
 
 
 def test_report_on_empty_store():
-    r = client.get("/feedback/report")
+    r = client.get("/feedback/report", headers=AUTH)
     assert r.status_code == 200
     assert r.json() == {"total": 0, "by_outcome": {}, "by_stage": {},
                         "stuck": []}
+
+
+def test_report_without_token_header_is_401():
+    _post(outcome="broke", stage="boot", prompt="secret prompt")
+    r = client.get("/feedback/report")
+    assert r.status_code == 401
+    assert "secret prompt" not in r.text
+
+
+def test_report_with_wrong_token_is_401():
+    r = client.get("/feedback/report",
+                   headers={"X-Feedback-Token": "wrong"})
+    assert r.status_code == 401
+
+
+def test_report_fails_closed_when_token_env_unset(monkeypatch):
+    monkeypatch.delenv("SPEC2RUN_FEEDBACK_TOKEN")
+    r = client.get("/feedback/report", headers=AUTH)
+    assert r.status_code == 401
+
+
+def test_report_not_in_public_openapi():
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/feedback/report" not in paths
 
 
 def test_corrupt_line_is_skipped_not_fatal(tmp_path):
