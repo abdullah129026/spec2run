@@ -1,12 +1,15 @@
 import json
+import time
 from typing import Annotated, Literal, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.routers.generate import MAX_SPEC_BYTES
 from app.services.importer import import_openapi
+from app.services.codegen import render_service
 from app.services.specgen import patch_spec, prompt_to_spec
 from app.services.validate import validate_openapi
 
@@ -117,3 +120,73 @@ def patch_existing_spec(req: PatchRequest):
         raise HTTPException(status_code=503, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+def _sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+
+@router.post("/generate/events")
+def generate_spec_events(req: GenerateRequest):
+    """Staged generation as a server-sent event stream (v2 item 4).
+
+    Emits a `stage` event as each stage starts and settles (spec,
+    validate, render), then one `result` event carrying the spec and
+    the rendered files, or the clarification payload. A failed stage
+    emits `stage` with status "failed" and the backend error, and the
+    stream closes; there is no result event after a failure. Boot and
+    smoke stages join when sandbox boot streams through here too.
+    """
+
+    def stream():
+        def stage(name, status, **extra):
+            return _sse("stage", {
+                "stage": name, "status": status,
+                "at": round(time.time(), 3), **extra,
+            })
+
+        yield stage("spec", "started")
+        try:
+            result = prompt_to_spec(
+                req.prompt,
+                {"auth": req.auth, "database": req.database,
+                 "language": req.language},
+            )
+        except RuntimeError as e:
+            yield stage("spec", "failed", error=str(e), http_status=503)
+            return
+        except ValueError as e:
+            yield stage("spec", "failed", error=str(e), http_status=422)
+            return
+        yield stage("spec", "done")
+        if result.get("needs_clarification"):
+            yield _sse("result", result)
+            return
+
+        yield stage("validate", "started")
+        problems = validate_openapi(result)
+        if problems:
+            yield stage("validate", "failed",
+                        error="invalid spec: " + "; ".join(problems),
+                        http_status=422)
+            return
+        yield stage("validate", "done")
+
+        yield stage("render", "started")
+        try:
+            rendered = render_service(result, {"auth": req.auth})
+        except ValueError as e:
+            yield stage("render", "failed", error=str(e), http_status=422)
+            return
+        except RuntimeError as e:
+            yield stage("render", "failed", error=str(e), http_status=500)
+            return
+        yield stage("render", "done")
+        yield _sse("result", {"spec": result, "files": rendered["files"],
+                              "entities": rendered.get("entities"),
+                              "auth": rendered.get("auth")})
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
