@@ -55,17 +55,20 @@ def validate_openapi(doc: dict) -> list[str]:
         # breaks out of the string literal the templates render them
         # into (the app.py docstring and FastAPI(title=..., version=...)),
         # so attacker text from an imported document would execute as
-        # code when the generated service boots. Reject here: the
-        # validator is the one gate every entry path (LLM draft,
-        # import, /generate) passes through.
+        # code when the generated service boots. Angle brackets break
+        # out of the Swagger UI <title> FastAPI renders unescaped
+        # (stored XSS on the serving origin, security pass 2026-12-13).
+        # Reject here: the validator is the one gate every entry path
+        # (LLM draft, import, /generate) passes through.
         for field in ("title", "version"):
             value = info.get(field)
             if (isinstance(value, str)
                     and ('"' in value or "\\" in value
+                         or "<" in value or ">" in value
                          or any(ord(ch) < 0x20 for ch in value))):
                 errors.append(
                     f"'info.{field}' must not contain quotes, "
-                    "backslashes, or control characters")
+                    "backslashes, angle brackets, or control characters")
 
     paths = doc.get("paths")
     if not isinstance(paths, dict) or not paths:

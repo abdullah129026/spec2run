@@ -196,3 +196,12 @@ def test_apostrophe_and_unicode_in_title_allowed():
     spec = valid_spec()
     spec["info"]["title"] = "L'API de tâches — v2"
     assert validate_openapi(spec) == []
+
+
+def test_angle_brackets_in_title_rejected():
+    """Security pass 2026-12-13: FastAPI renders info.title unescaped
+    into the Swagger UI <title>, so an imported title could break out
+    as stored XSS on the serving origin."""
+    spec = valid_spec()
+    spec["info"]["title"] = "</title><script>alert(1)</script>"
+    assert any("info.title" in e for e in validate_openapi(spec))

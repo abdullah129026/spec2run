@@ -31,7 +31,14 @@ def _public_url(raw: str) -> str:
         raise ValueError(f"rejected: cannot resolve host: {parsed.hostname!r}")
     for info in addrs:
         ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
+        # is_global is True for NAT64 (64:ff9b::/96 embeds an IPv4
+        # address a translating egress would route to, loopback and
+        # link-local included) and for site-local/multicast ranges;
+        # none of those is a public unicast host (2026-12-13 pass).
+        if (not ip.is_global or ip.is_multicast or getattr(ip, "is_site_local", False)
+                or (ip.version == 6 and (
+                    ip in ipaddress.ip_network("64:ff9b::/96")
+                    or ip in ipaddress.ip_network("64:ff9b:1::/48")))):
             raise ValueError(f"rejected: not a public host: {parsed.hostname!r}")
     return raw
 

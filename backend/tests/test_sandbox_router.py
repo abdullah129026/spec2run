@@ -142,3 +142,20 @@ def test_proxy_sandbox_error_is_502(monkeypatch):
     r = client.post(f"/sandbox/{box.id}/proxy/books", json={"title": "Dune"})
     assert r.status_code == 502
     assert "connection refused" in r.json()["detail"]
+
+
+def test_proxy_rewrites_child_loopback_location(monkeypatch):
+    """Security pass 2026-12-13: the child's slash-redirect Location
+    points at its loopback bind; verbatim it navigates the visitor's
+    browser to their own machine. It must come back under the proxy."""
+    box = _box(port=4321)
+    monkeypatch.setattr(sandbox_svc, "get", lambda sid: box)
+    monkeypatch.setattr(
+        sandbox_svc, "proxy",
+        lambda *a, **k: httpx.Response(
+            307, headers={"location": "http://127.0.0.1:4321/books?x=1"}),
+    )
+    r = client.get(f"/sandbox/{box.id}/proxy/books/",
+                   follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == f"/sandbox/{box.id}/proxy/books?x=1"

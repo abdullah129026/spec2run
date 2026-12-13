@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -93,6 +94,16 @@ async def sandbox_proxy(sandbox_id: str, path: str, request: Request):
         k: v for k, v in r.headers.items()
         if k.lower() not in _RESPONSE_HOP_HEADERS
     }
+    # The child builds slash-redirect Locations from its loopback
+    # bind; passed through verbatim they navigate the visitor's
+    # browser to a service on their own machine (2026-12-13 pass).
+    # Rewrite same-child Locations back under the proxy prefix.
+    location = headers.get("location")
+    if location:
+        parsed = urlparse(location)
+        if parsed.netloc == f"127.0.0.1:{sb.port}":
+            suffix = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+            headers["location"] = f"/sandbox/{sb.id}/proxy{suffix}"
     return Response(
         content=r.content,
         status_code=r.status_code,

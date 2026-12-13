@@ -234,3 +234,15 @@ def test_import_oversize_content():
     with pytest.raises(ValueError, match="too large"):
         importer.import_openapi(
             content="x" * (importer.MAX_IMPORT_BYTES + 1))
+
+
+def test_import_ssrf_guard_blocks_nat64_and_special_ranges():
+    """Security pass 2026-12-13: is_global is True for NAT64
+    64:ff9b::/96 (embeds an IPv4 a translating egress would route
+    to, loopback included), site-local, and multicast."""
+    for url in ("http://[64:ff9b::7f00:1]/x",
+                "http://[64:ff9b::a9fe:a9fe]/x",
+                "http://[fec0::1]/x",
+                "http://[ff02::1]/x"):
+        with pytest.raises(ValueError, match="rejected"):
+            importer.import_openapi(url=url)
