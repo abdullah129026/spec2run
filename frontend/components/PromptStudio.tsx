@@ -2,7 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { Check, Upload } from "lucide-react";
-import { backendAlive, generateSpec, patchSpec, refineSpec } from "@/lib/api";
+import {
+  backendAlive,
+  generateSpecEvents,
+  patchSpec,
+  refineSpec,
+  type StageEvent,
+} from "@/lib/api";
 import { useSpec2RunStore } from "@/lib/store";
 import ImportDialog from "./ImportDialog";
 import ThemeToggle from "./ThemeToggle";
@@ -46,6 +52,8 @@ export default function PromptStudio() {
   const resetAll = useSpec2RunStore((s) => s.resetAll);
 
   const [importOpen, setImportOpen] = useState(false);
+  // Latest event per stage, in arrival order (v2 item 4 panel).
+  const [stages, setStages] = useState<StageEvent[]>([]);
   const busy = status === "loading";
   // A spec already exists: the textarea edits it ("add reviews to books").
   const patchMode = spec !== null && status === "done";
@@ -94,12 +102,17 @@ export default function PromptStudio() {
       if (patchMode && spec) {
         handleResult(await patchSpec(spec, text, auth), text);
       } else {
+        setStages([]);
         handleResult(
-          await generateSpec(text, {
-            auth,
-            database: "postgres",
-            language: "python",
-          }),
+          await generateSpecEvents(
+            text,
+            { auth, database: "postgres", language: "python" },
+            (e) =>
+              setStages((prev) => [
+                ...prev.filter((s) => s.stage !== e.stage),
+                e,
+              ]),
+          ),
           text,
         );
       }
@@ -242,7 +255,34 @@ export default function PromptStudio() {
         </Button>
       )}
 
-      {busy && (
+      {stages.length > 0 && (
+        <div
+          role="status"
+          aria-label="Generation stages"
+          className="rounded-md border border-line bg-surface p-3"
+        >
+          <p className="mb-2 text-xs uppercase tracking-wide text-ink-faint">
+            Generation
+          </p>
+          <ol className="flex flex-col gap-1.5">
+            {stages.map((s) => (
+              <li key={s.stage} className="text-xs text-ink-dim">
+                <span className="font-medium text-ink">{s.stage}</span>{" "}
+                {s.status === "started"
+                  ? "running…"
+                  : s.status === "done"
+                    ? "done"
+                    : `failed: ${s.error ?? "unknown error"}`}{" "}
+                <span className="text-ink-faint">
+                  {new Date(s.at * 1000).toLocaleTimeString()}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {busy && stages.length === 0 && (
         <div aria-hidden className="flex flex-col gap-2">
           <Skeleton className="h-4" />
           <Skeleton className="h-4 w-5/6" />

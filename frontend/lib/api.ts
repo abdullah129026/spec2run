@@ -49,6 +49,70 @@ export function generateSpec(
   });
 }
 
+export interface StageEvent {
+  stage: string;
+  status: "started" | "done" | "failed";
+  at: number;
+  error?: string;
+  http_status?: number;
+}
+
+// Staged generation (v2 item 4): POST /specs/generate/events streams
+// a `stage` event as spec/validate/render start and settle, then one
+// `result` event. Returns the spec (or the clarification payload),
+// same shape generateSpec returns, so callers do not branch.
+export async function generateSpecEvents(
+  prompt: string,
+  options: GenerateOptions,
+  onStage: (e: StageEvent) => void,
+): Promise<Record<string, unknown>> {
+  const r = await fetch(`${API_URL}/specs/generate/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      prompt,
+      auth: options.auth,
+      database: options.database,
+      language: options.language,
+    }),
+  });
+  if (!r.ok || !r.body) {
+    const detail = await r.json().catch(() => ({}));
+    const msg =
+      typeof detail.detail === "string" ? detail.detail : `request failed: ${r.status}`;
+    throw new Error(`${r.status}: ${msg}`);
+  }
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      const event = block.match(/^event: (.+)$/m)?.[1];
+      const data = block.match(/^data: (.+)$/m)?.[1];
+      if (!event || !data) continue;
+      const payload = JSON.parse(data) as Record<string, unknown>;
+      if (event === "stage") {
+        const stage = payload as unknown as StageEvent;
+        onStage(stage);
+        if (stage.status === "failed") {
+          throw new Error(
+            `${stage.http_status ?? 500}: ${stage.stage} stage failed: ${stage.error ?? "unknown error"}`,
+          );
+        }
+      } else if (event === "result") {
+        return (payload.spec as Record<string, unknown>) ?? payload;
+      }
+    }
+  }
+  throw new Error("generation stream closed without a result");
+}
+
 export function refineSpec(
   prompt: string,
   questions: string[],
