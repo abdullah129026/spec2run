@@ -1,5 +1,7 @@
 """Sandbox HTTP API, with the process layer faked (see test_sandbox.py
 for the real boot machinery)."""
+import json
+
 import httpx
 from fastapi.testclient import TestClient
 
@@ -159,3 +161,70 @@ def test_proxy_rewrites_child_loopback_location(monkeypatch):
                    follow_redirects=False)
     assert r.status_code == 307
     assert r.headers["location"] == f"/sandbox/{box.id}/proxy/books?x=1"
+
+
+def _events(text):
+    out = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+def test_up_events_streams_boot_and_smoke_stages(monkeypatch):
+    monkeypatch.setattr(sandbox_svc, "boot", lambda files, database="auto": _box())
+    monkeypatch.setattr(
+        "app.routers.sandbox.smoke_test", lambda sb, spec, rendered: [])
+    r = client.post("/sandbox/up/events",
+                    json={"spec": BOOKSTORE, "database": "sqlite"})
+    assert r.status_code == 200, r.text
+    events = _events(r.text)
+    stages = [(p["stage"], p["status"]) for e, p in events if e == "stage"]
+    assert stages == [
+        ("validate", "started"), ("validate", "done"),
+        ("render", "started"), ("render", "done"),
+        ("boot", "started"), ("boot", "done"),
+        ("smoke", "started"), ("smoke", "done"),
+    ]
+    assert all("at" in p for e, p in events if e == "stage")
+    result = events[-1]
+    assert result[0] == "result"
+    assert result[1]["proxy_url"] == f"/sandbox/{'a' * 32}/proxy"
+    assert result[1]["smoke_failures"] == []
+
+
+def test_up_events_boot_failure_names_stage_and_closes(monkeypatch):
+    def boom(files, database="auto"):
+        raise sandbox_svc.SandboxError("service failed to boot: nope")
+
+    monkeypatch.setattr(sandbox_svc, "boot", boom)
+    r = client.post("/sandbox/up/events", json={"spec": BOOKSTORE})
+    events = _events(r.text)
+    assert events[-1][0] == "stage"
+    failed = events[-1][1]
+    assert failed["stage"] == "boot" and failed["status"] == "failed"
+    assert "nope" in failed["error"] and failed["http_status"] == 502
+    assert not any(e == "result" for e, _ in events)
+
+
+def test_up_events_smoke_failure_still_returns_sandbox(monkeypatch):
+    monkeypatch.setattr(sandbox_svc, "boot", lambda files, database="auto": _box())
+    monkeypatch.setattr(
+        "app.routers.sandbox.smoke_test",
+        lambda sb, spec, rendered: ["GET /books -> 500"])
+    r = client.post("/sandbox/up/events", json={"spec": BOOKSTORE})
+    events = _events(r.text)
+    smoke = [p for e, p in events if e == "stage" and p["stage"] == "smoke"]
+    assert smoke[-1]["status"] == "failed"
+    assert "GET /books -> 500" in smoke[-1]["error"]
+    assert events[-1][0] == "result"
+    assert events[-1][1]["smoke_failures"] == ["GET /books -> 500"]
+
+
+def test_up_events_bad_spec_fails_validate_stage():
+    r = client.post("/sandbox/up/events", json={"spec": {"openapi": "3.0.0"}})
+    events = _events(r.text)
+    assert events[-1][1]["stage"] == "validate"
+    assert events[-1][1]["status"] == "failed"
+    assert events[-1][1]["http_status"] == 422
+    assert not any(e == "result" for e, _ in events)

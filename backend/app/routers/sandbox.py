@@ -3,11 +3,13 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.routers.events import SSE_HEADERS, sse, stage
 from app.routers.generate import _check_spec, _render
 from app.services import sandbox as sandbox_svc
+from app.services.eval import smoke_test
 from app.services.sandbox import SandboxError
 
 router = APIRouter(prefix="/sandbox", tags=["sandbox"])
@@ -47,6 +49,65 @@ def sandbox_up(req: SandboxUpRequest):
     info = sandbox_svc.status(sb)
     info["proxy_url"] = f"/sandbox/{sb.id}/proxy"
     return info
+
+
+@router.post("/up/events")
+def sandbox_up_events(req: SandboxUpRequest):
+    """Sandbox boot as a server-sent event stream (v2 item 4).
+
+    Emits validate, render, boot and smoke stages as they start and
+    settle, then one `result` event with the same body POST /up
+    returns, plus `smoke_failures`. A failed validate/render/boot
+    stage names the backend error and closes the stream with no
+    result. A failed smoke stage still returns the result: the
+    sandbox stays up so its logs can be inspected, and the failures
+    ride along in the result. Smoke rows delete themselves; with
+    auth on, the smoke user account remains in the sandbox database.
+    """
+
+    def stream():
+        yield stage("validate", "started")
+        try:
+            _check_spec(req.spec)
+        except HTTPException as e:
+            yield stage("validate", "failed", error=str(e.detail),
+                        http_status=e.status_code)
+            return
+        yield stage("validate", "done")
+
+        yield stage("render", "started")
+        try:
+            rendered = _render(req.spec, req.auth)
+        except HTTPException as e:
+            yield stage("render", "failed", error=str(e.detail),
+                        http_status=e.status_code)
+            return
+        yield stage("render", "done")
+
+        yield stage("boot", "started")
+        try:
+            sb = sandbox_svc.boot(rendered["files"], database=req.database)
+        except SandboxError as e:
+            yield stage("boot", "failed", error=str(e), http_status=502)
+            return
+        yield stage("boot", "done")
+
+        yield stage("smoke", "started")
+        failures = smoke_test(sb, req.spec, rendered)
+        if failures:
+            yield stage("smoke", "failed",
+                        error="; ".join(failures), http_status=502)
+        else:
+            yield stage("smoke", "done")
+
+        info = sandbox_svc.status(sb)
+        info["proxy_url"] = f"/sandbox/{sb.id}/proxy"
+        info["smoke_failures"] = failures
+        yield sse("result", info)
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers=SSE_HEADERS,
+    )
 
 
 @router.get("/{sandbox_id}")
