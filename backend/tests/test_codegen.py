@@ -154,3 +154,36 @@ def test_endpoint_rejects_bad_names():
     spec = dict(BOOKSTORE, components={"schemas": {"nope-bad": {"type": "object"}}})
     r = client.post("/generate/code", json={"spec": spec})
     assert r.status_code == 422
+
+
+CONSTRAINT_CHECK = textwrap.dedent("""\
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("genapp", "app.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from fastapi.testclient import TestClient
+    c = TestClient(mod.app, raise_server_exceptions=False)
+
+    good = {"sku": "ABC-1", "status": "live", "price": 9.5, "stock": 3}
+    r = c.post("/products", json=good)
+    assert r.status_code == 201, r.text
+    # enum, bounds, and length violations are 422, never stored
+    for bad in ({**good, "sku": "XYZ-9", "status": "bogus"},
+                {**good, "sku": "XYZ-9", "price": -1},
+                {**good, "sku": "XYZ-9", "price": 99999},
+                {**good, "sku": "ab"},
+                {**good, "sku": "XYZ-9", "stock": -2}):
+        r = c.post("/products", json=bad)
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+    # unique sku: a duplicate is a clean 409, not a 500
+    r = c.post("/products", json={**good, "status": "draft"})
+    assert r.status_code == 409, r.text
+    assert len(c.get("/products").json()) == 1
+    print("constraints ok")
+""")
+
+
+def test_generated_service_enforces_enum_and_constraints(tmp_path):
+    from tests.test_slots import CONSTRAINED
+    out = codegen.render_service(CONSTRAINED)
+    _boot(tmp_path, out["files"], CONSTRAINT_CHECK)

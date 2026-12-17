@@ -71,16 +71,39 @@ def spec_match_problems(spec: dict, rendered: dict, expect: dict) -> list[str]:
 
 
 def _sample_value(prop: dict):
+    """A value the generated service will accept for this property.
+
+    Enum picks its first value; numbers clamp into [minimum, maximum];
+    strings pad/truncate into [minLength, maxLength]. Without this the
+    smoke test would fail services that correctly enforce the spec.
+    """
     if prop.get("format") == "date-time":
         return "2026-01-01T00:00:00Z"
+    enum = prop.get("enum")
+    if isinstance(enum, list) and enum:
+        return enum[0]
+    otype = prop.get("type")
+    if otype in ("integer", "number"):
+        value = 1 if otype == "integer" else 1.5
+        lo, hi = prop.get("minimum"), prop.get("maximum")
+        if isinstance(lo, (int, float)) and value < lo:
+            value = lo
+        if isinstance(hi, (int, float)) and value > hi:
+            value = hi
+        return int(value) if otype == "integer" else value
+    if otype == "string":
+        value = "smoke"
+        lo, hi = prop.get("minLength"), prop.get("maxLength")
+        if isinstance(lo, int) and len(value) < lo:
+            value = value + "x" * (lo - len(value))
+        if isinstance(hi, int) and len(value) > hi:
+            value = value[:hi]
+        return value
     return {
-        "string": "smoke",
-        "integer": 1,
-        "number": 1.5,
         "boolean": True,
         "array": [],
         "object": {},
-    }.get(prop.get("type"), "smoke")
+    }.get(otype, "smoke")
 
 
 def _order_by_fk(entities: list[dict]) -> list[dict]:

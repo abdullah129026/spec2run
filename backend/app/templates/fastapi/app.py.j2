@@ -10,13 +10,14 @@ production).
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Float,
@@ -26,6 +27,7 @@ from sqlalchemy import (
     String,
     create_engine,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 {% if auth %}
@@ -101,10 +103,17 @@ class User(Base):
 {% for e in entities %}
 class {{ e.name }}(Base):
     __tablename__ = "{{ e.plural }}"
+{% if e.checks %}
+    __table_args__ = (
+{% for c in e.checks %}
+        CheckConstraint("{{ c }}"),
+{% endfor %}
+    )
+{% endif %}
 
     id = Column(Integer, primary_key=True, index=True)
 {% for f in e.create_fields %}
-    {{ f.name }} = Column({{ f.col }}{% if f.fk %}, ForeignKey("{{ f.fk }}.id"){% endif %}, nullable={{ "False" if f.required else "True" }})
+    {{ f.name }} = Column({{ f.col }}{% if f.fk %}, ForeignKey("{{ f.fk }}.id"){% endif %}{% if f.unique %}, unique=True{% endif %}, nullable={{ "False" if f.required else "True" }})
 {% endfor %}
 
 
@@ -170,7 +179,11 @@ def list_{{ e.plural }}(db: Session = Depends(get_db){% if auth %}, _user: User 
 def create_{{ e.singular }}(body: {{ e.name }}Create, db: Session = Depends(get_db){% if auth %}, _user: User = Depends(get_current_user){% endif %}):
     obj = {{ e.name }}(**body.model_dump())
     db.add(obj)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="conflicts with an existing {{ e.name }}")
     db.refresh(obj)
     return obj
 
@@ -190,7 +203,11 @@ def update_{{ e.singular }}({{ e.singular }}_id: int, body: {{ e.name }}Create, 
         raise HTTPException(status_code=404, detail="{{ e.name }} not found")
     for key, value in body.model_dump().items():
         setattr(obj, key, value)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="conflicts with an existing {{ e.name }}")
     db.refresh(obj)
     return obj
 

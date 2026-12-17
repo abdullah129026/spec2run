@@ -169,3 +169,58 @@ def test_malformed_top_level_shape_rejected(spec):
     # ValueError every caller expects (the router maps it to 422).
     with pytest.raises(ValueError):
         slots.slots_from_spec(spec)
+
+
+CONSTRAINED = {
+    "openapi": "3.0.0",
+    "info": {"title": "Shop", "version": "1.0.0"},
+    "paths": {"/products": {"get": {"responses": {"200": {"description": "ok"}}}}},
+    "components": {"schemas": {"Product": {
+        "type": "object",
+        "required": ["sku", "status", "price"],
+        "properties": {
+            "id": {"type": "integer"},
+            "sku": {"type": "string", "unique": True,
+                    "minLength": 3, "maxLength": 12},
+            "status": {"type": "string",
+                       "enum": ["draft", "live", "archived"]},
+            "price": {"type": "number", "minimum": 0, "maximum": 10000},
+            "stock": {"type": "integer", "minimum": 0},
+        },
+    }}},
+}
+
+
+def test_enum_and_constraints_carried_into_slots():
+    product = slots.slots_from_spec(CONSTRAINED)["entities"][0]
+    cols = {f["name"]: f for f in product["fields"]}
+    assert cols["status"]["annotation"] == \
+        "Literal['draft', 'live', 'archived']"
+    assert cols["sku"]["unique"] is True
+    assert "min_length=3" in cols["sku"]["annotation"]
+    assert "max_length=12" in cols["sku"]["annotation"]
+    assert cols["sku"]["col"] == "String(12)"
+    assert "ge=0" in cols["price"]["annotation"]
+    assert "le=10000" in cols["price"]["annotation"]
+    assert cols["stock"]["annotation"].startswith("Optional[")
+    assert "ge=0" in cols["stock"]["annotation"]
+    checks = " ".join(product["checks"])
+    assert "price >= 0" in checks and "price <= 10000" in checks
+    assert "stock >= 0" in checks
+
+
+def test_malformed_constraints_raise_value_error():
+    import copy
+    for mutate in (
+        lambda p: p.update(enum=[]),
+        lambda p: p.update(enum=[{"x": 1}]),
+        lambda p: p.update(minimum=10, maximum=1),
+        lambda p: p.update(minLength=-1),
+        lambda p: p.update(minLength=5, maxLength=2),
+        lambda p: p.update(minimum="zero"),
+    ):
+        spec = copy.deepcopy(CONSTRAINED)
+        mutate(spec["components"]["schemas"]["Product"]
+               ["properties"]["price"])
+        with pytest.raises(ValueError):
+            slots.slots_from_spec(spec)

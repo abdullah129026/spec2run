@@ -21,6 +21,10 @@ Rules:
   use a bearer JWT scheme and document register/login endpoints.
 - Keep it concrete: real endpoints for the entities described, sensible field
   types, no placeholders.
+- Carry stated constraints into the schema properties: "enum" for a fixed
+  set of values, "minimum"/"maximum" for numeric bounds,
+  "minLength"/"maxLength" for string lengths, "unique": true for a field
+  that must be unique. Only when the user states them; never invent them.
 
 If the request is too vague to build from (no discernible entities or
 operations), do NOT guess. Output exactly this shape instead:

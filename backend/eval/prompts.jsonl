@@ -48,3 +48,4 @@
 {"id": "qna", "prompt": "Q&A API: questions with title and body; answers belong to questions. JWT auth.", "expect": {"entities": ["questions", "answers"], "auth": true}}
 {"id": "hotels", "prompt": "Hotel API: hotels with name and city; rooms belong to hotels; bookings link guests to rooms.", "expect": {"entities": ["hotels", "rooms", "bookings"], "auth": false}}
 {"id": "fleet", "prompt": "Fleet API: vehicles with plate number; drivers; trips link a driver to a vehicle. JWT auth.", "expect": {"entities": ["vehicles", "drivers", "trips"], "auth": true}}
+{"id": "inventory-constrained", "prompt": "Inventory API for products. Each product has a unique SKU (3 to 12 characters), a status that is one of draft, live, or archived, a price between 0 and 10000, and stock that cannot go below zero.", "expect": {"entities": ["products"], "auth": false}}
