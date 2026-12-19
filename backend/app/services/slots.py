@@ -145,7 +145,48 @@ def _enum_annotation(name: str, prop: dict, otype: str):
     return "Literal[" + ", ".join(repr(v) for v in values) + "]"
 
 
-def _field(name: str, prop: dict, required: set[str], plurals: dict[str, str]) -> dict:
+def _many_to_many(name: str, prop: dict, cls: str, plurals: dict[str, str]):
+    """A many-to-many relation declared by one property, or None.
+
+    Two spec shapes declare one: an array of schema refs
+    (`tags: {type: array, items: {$ref: .../Tag}}`) and an integer id
+    array named for the target (`tag_ids: {type: array, items:
+    {type: integer}}`). A ref to an unknown or self schema fails
+    loudly: silently rendering it as a JSON column would drop the
+    relation the spec asked for.
+    """
+    if not isinstance(prop, dict) or prop.get("type") != "array":
+        return None
+    items = prop.get("items")
+    if not isinstance(items, dict):
+        return None
+    ref = items.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+        target = _class_name(ref.rsplit("/", 1)[-1])
+        attr = name
+    elif name.endswith("_ids") and items.get("type") == "integer":
+        target = _class_name(name[:-4])
+        if target not in plurals:
+            return None  # a plain integer array that happens to end _ids
+        attr = plurals[target]
+    else:
+        return None
+    if target == cls:
+        raise ValueError(f"self many-to-many on {cls!r} is not supported")
+    if target not in plurals:
+        raise ValueError(f"many-to-many target {target!r} is not a schema")
+    _check_ident(attr, "relation")
+    return {
+        "attr": attr,
+        "payload": f"{target.lower()}_ids",
+        "target": target,
+        "target_plural": plurals[target],
+        "target_singular": target.lower(),
+    }
+
+
+def _field(name: str, prop: dict, required: set[str], plurals: dict[str, str],
+           cls: str = "") -> dict:
     _check_ident(name, "field")
     prop = prop if isinstance(prop, dict) else {}
     otype = prop.get("type", "string")
@@ -170,6 +211,7 @@ def _field(name: str, prop: dict, required: set[str], plurals: dict[str, str]) -
         col = f"String({max_length})"
     return {
         "name": name,
+        "m2m": _many_to_many(name, prop, cls, plurals),
         "py": py,
         "annotation": base if req else f"Optional[{base}] = None",
         "col": col,
@@ -185,7 +227,9 @@ def slots_from_spec(spec: dict, options: dict | None = None) -> dict:
 
     Returns {"info", "entities", "auth"}. Entities carry name/plural/singular
     plus typed fields (enum/bounds/lengths/unique carried as
-    constraints); relations come from `<entity>_id` integer fields.
+    constraints); foreign keys come from `<entity>_id` integer fields
+    and many-to-many relations from arrays of schema refs or
+    `<entity>_ids` integer arrays.
     Raises ValueError on names that are not valid Python identifiers.
     """
     if not isinstance(spec, dict):
@@ -229,14 +273,50 @@ def slots_from_spec(spec: dict, options: dict | None = None) -> dict:
         ):
             raise ValueError(f"schema {schema_name!r} 'required' must be a list of strings")
         required = set(required_raw)
-        fields = [_field(n, p, required, plurals) for n, p in props.items()]
-        create_fields = [f for f in fields if f["name"] != "id"]
+        fields = [_field(n, p, required, plurals, cls)
+                  for n, p in props.items()]
+        m2m = [f["m2m"] for f in fields if f["m2m"]]
+        payloads = [m["payload"] for m in m2m]
+        if len(set(payloads)) != len(payloads):
+            raise ValueError(f"schema {cls!r} declares a relation twice")
+        create_fields = [f for f in fields
+                         if f["name"] != "id" and not f["m2m"]]
         entities.append({
             "name": cls,
             "plural": plurals[cls],
             "singular": cls.lower(),
             "fields": fields,
             "create_fields": create_fields,
+            "m2m": m2m,
             "checks": [c for f in create_fields for c in f["checks"]],
         })
-    return {"info": info, "entities": entities, "auth": auth}
+    # One association table per entity pair, however many sides declare
+    # it. Declaring both sides is fine; each side keeps its own
+    # relationship over the shared table (overlaps silences the ORM
+    # warning that would otherwise fire on every boot).
+    associations = {}
+    for e in entities:
+        for m in e["m2m"]:
+            pair = tuple(sorted((e["plural"], m["target_plural"])))
+            table = "_".join(pair)
+            m["table"] = table
+            if table not in associations:
+                singulars = {e["plural"]: e["singular"],
+                             m["target_plural"]: m["target_singular"]}
+                left, right = pair
+                associations[table] = {
+                    "table": table,
+                    "left_plural": left,
+                    "left_col": f"{singulars[left]}_id",
+                    "right_plural": right,
+                    "right_col": f"{singulars[right]}_id",
+                }
+    by_name = {e["name"]: e for e in entities}
+    for e in entities:
+        for m in e["m2m"]:
+            target = by_name.get(m["target"])
+            back = [b["attr"] for b in (target or {}).get("m2m", [])
+                    if b["target"] == e["name"]]
+            m["overlaps"] = ",".join(back)
+    return {"info": info, "entities": entities, "auth": auth,
+            "associations": list(associations.values())}

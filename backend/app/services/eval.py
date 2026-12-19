@@ -119,6 +119,9 @@ def _order_by_fk(entities: list[dict]) -> list[dict]:
             target = f.get("fk")
             if target and target in by_plural:
                 visit(by_plural[target])
+        for m in e.get("m2m", []):
+            if m["target_plural"] in by_plural:
+                visit(by_plural[m["target_plural"]])
         out.append(e)
 
     for e in entities:
@@ -190,8 +193,9 @@ def smoke_test(sb: sandbox_svc.Sandbox, spec: dict, rendered: dict) -> list[str]
         plural = e["plural"]
         props = (schemas.get(e["name"]) or {}).get("properties") or {}
         body = {}
+        m2m_props = {f["name"] for f in e["fields"] if f.get("m2m")}
         for fname, prop in props.items():
-            if fname == "id":
+            if fname == "id" or fname in m2m_props:
                 continue
             fk_target = next(
                 (f["fk"] for f in e["fields"]
@@ -200,6 +204,11 @@ def smoke_test(sb: sandbox_svc.Sandbox, spec: dict, rendered: dict) -> list[str]
                 body[fname] = created[fk_target]
             else:
                 body[fname] = _sample_value(prop)
+        linked = {}
+        for m in e.get("m2m", []):
+            if m["target_plural"] in created:
+                body[m["payload"]] = [created[m["target_plural"]]]
+                linked[m["payload"]] = created[m["target_plural"]]
 
         r = call("POST", f"/{plural}", body, headers)
         if r is None or r.status_code != 201:
@@ -212,6 +221,9 @@ def smoke_test(sb: sandbox_svc.Sandbox, spec: dict, rendered: dict) -> list[str]
             failures.append(f"POST /{plural} returned no id")
             continue
         created[plural] = row_id
+        for payload, target_id in linked.items():
+            check(r.json().get(payload) == [target_id],
+                  f"POST /{plural} did not link {payload}=[{target_id}]")
 
         r = call("GET", f"/{plural}", headers=headers)
         # A generated service may return a wrapped object ({"items": [...]})

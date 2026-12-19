@@ -224,3 +224,55 @@ def test_malformed_constraints_raise_value_error():
                ["properties"]["price"])
         with pytest.raises(ValueError):
             slots.slots_from_spec(spec)
+
+
+LIBRARY = {
+    "openapi": "3.0.0",
+    "info": {"title": "Library", "version": "1.0.0"},
+    "paths": {"/books": {"get": {"responses": {"200": {"description": "ok"}}}}},
+    "components": {"schemas": {
+        "Book": {
+            "type": "object",
+            "required": ["title"],
+            "properties": {
+                "id": {"type": "integer"},
+                "title": {"type": "string"},
+                "tags": {"type": "array",
+                         "items": {"$ref": "#/components/schemas/Tag"}},
+            },
+        },
+        "Tag": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "id": {"type": "integer"},
+                "name": {"type": "string"},
+                "book_ids": {"type": "array", "items": {"type": "integer"}},
+            },
+        },
+    }},
+}
+
+
+def test_many_to_many_slots_and_association():
+    out = slots.slots_from_spec(LIBRARY)
+    book, tag = out["entities"]
+    assert book["m2m"][0]["attr"] == "tags"
+    assert book["m2m"][0]["payload"] == "tag_ids"
+    assert tag["m2m"][0]["attr"] == "books"
+    # Both sides declare it; still one association table.
+    assert len(out["associations"]) == 1
+    assoc = out["associations"][0]
+    assert assoc["table"] == "books_tags"
+    assert {assoc["left_col"], assoc["right_col"]} == {"book_id", "tag_id"}
+    # Relation fields are not columns.
+    assert [f["name"] for f in book["create_fields"]] == ["title"]
+
+
+def test_many_to_many_bad_targets_raise():
+    import copy
+    spec = copy.deepcopy(LIBRARY)
+    spec["components"]["schemas"]["Book"]["properties"]["tags"]["items"] = \
+        {"$ref": "#/components/schemas/Book"}
+    with pytest.raises(ValueError):
+        slots.slots_from_spec(spec)

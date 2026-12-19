@@ -187,3 +187,39 @@ def test_generated_service_enforces_enum_and_constraints(tmp_path):
     from tests.test_slots import CONSTRAINED
     out = codegen.render_service(CONSTRAINED)
     _boot(tmp_path, out["files"], CONSTRAINT_CHECK)
+
+
+M2M_CHECK = textwrap.dedent("""\
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("genapp", "app.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from fastapi.testclient import TestClient
+    c = TestClient(mod.app, raise_server_exceptions=False)
+
+    tag = c.post("/tags", json={"name": "sci-fi"}).json()
+    tag2 = c.post("/tags", json={"name": "classic"}).json()
+    r = c.post("/books", json={"title": "Dune", "tag_ids": [tag["id"], tag2["id"]]})
+    assert r.status_code == 201, r.text
+    book = r.json()
+    assert sorted(book["tag_ids"]) == [tag["id"], tag2["id"]], book
+    assert sorted(c.get(f"/books/{book['id']}").json()["tag_ids"]) == \\
+        [tag["id"], tag2["id"]]
+    # unknown linked id is a clean 422, nothing stored
+    r = c.post("/books", json={"title": "Ghost", "tag_ids": [999]})
+    assert r.status_code == 422, r.text
+    assert len(c.get("/books").json()) == 1
+    # update relinks; the other side reads the same association
+    r = c.put(f"/books/{book['id']}",
+              json={"title": "Dune", "tag_ids": [tag2["id"]]})
+    assert r.json()["tag_ids"] == [tag2["id"]], r.text
+    assert c.get(f"/tags/{tag2['id']}").json()["book_ids"] == [book["id"]]
+    assert c.get(f"/tags/{tag['id']}").json()["book_ids"] == []
+    print("m2m ok")
+""")
+
+
+def test_generated_service_many_to_many(tmp_path):
+    from tests.test_slots import LIBRARY
+    out = codegen.render_service(LIBRARY)
+    _boot(tmp_path, out["files"], M2M_CHECK)

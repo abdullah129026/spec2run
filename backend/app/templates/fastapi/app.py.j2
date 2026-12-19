@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -25,10 +25,11 @@ from sqlalchemy import (
     Integer,
     JSON,
     String,
+    Table,
     create_engine,
 )
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, declarative_base, sessionmaker
+from sqlalchemy.orm import Session, declarative_base, relationship, sessionmaker
 
 {% if auth %}
 import bcrypt
@@ -100,6 +101,14 @@ class User(Base):
 
 
 {% endif %}
+{% for a in associations %}
+{{ a.table }} = Table(
+    "{{ a.table }}", Base.metadata,
+    Column("{{ a.left_col }}", ForeignKey("{{ a.left_plural }}.id"), primary_key=True),
+    Column("{{ a.right_col }}", ForeignKey("{{ a.right_plural }}.id"), primary_key=True),
+)
+
+{% endfor %}
 {% for e in entities %}
 class {{ e.name }}(Base):
     __tablename__ = "{{ e.plural }}"
@@ -115,14 +124,20 @@ class {{ e.name }}(Base):
 {% for f in e.create_fields %}
     {{ f.name }} = Column({{ f.col }}{% if f.fk %}, ForeignKey("{{ f.fk }}.id"){% endif %}{% if f.unique %}, unique=True{% endif %}, nullable={{ "False" if f.required else "True" }})
 {% endfor %}
+{% for m in e.m2m %}
+    {{ m.attr }} = relationship("{{ m.target }}", secondary={{ m.table }}{% if m.overlaps %}, overlaps="{{ m.overlaps }}"{% endif %})
+{% endfor %}
 
 
 {% endfor %}
 {% for e in entities %}
 class {{ e.name }}Create(BaseModel):
-{% if e.create_fields %}
+{% if e.create_fields or e.m2m %}
 {% for f in e.create_fields %}
     {{ f.name }}: {{ f.annotation }}
+{% endfor %}
+{% for m in e.m2m %}
+    {{ m.payload }}: list[int] = []
 {% endfor %}
 {% else %}
     pass
@@ -133,6 +148,24 @@ class {{ e.name }}Read({{ e.name }}Create):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+{% if e.m2m %}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _relation_ids(cls, data):
+        if isinstance(data, dict):
+            return data
+        out = {name: getattr(data, name) for name in (
+{% for f in e.create_fields %}
+            "{{ f.name }}",
+{% endfor %}
+        )}
+        out["id"] = data.id
+{% for m in e.m2m %}
+        out["{{ m.payload }}"] = [row.id for row in data.{{ m.attr }}]
+{% endfor %}
+        return out
+{% endif %}
 
 
 {% endfor %}
@@ -177,7 +210,21 @@ def list_{{ e.plural }}(db: Session = Depends(get_db){% if auth %}, _user: User 
 
 @app.post("/{{ e.plural }}", response_model={{ e.name }}Read, status_code=201)
 def create_{{ e.singular }}(body: {{ e.name }}Create, db: Session = Depends(get_db){% if auth %}, _user: User = Depends(get_current_user){% endif %}):
+{% if e.m2m %}
+    data = body.model_dump()
+{% for m in e.m2m %}
+    {{ m.payload }} = data.pop("{{ m.payload }}")
+{% endfor %}
+    obj = {{ e.name }}(**data)
+{% for m in e.m2m %}
+    linked = db.query({{ m.target }}).filter({{ m.target }}.id.in_({{ m.payload }})).all() if {{ m.payload }} else []
+    if len(linked) != len(set({{ m.payload }})):
+        raise HTTPException(status_code=422, detail="unknown {{ m.target_singular }} id in {{ m.payload }}")
+    obj.{{ m.attr }} = linked
+{% endfor %}
+{% else %}
     obj = {{ e.name }}(**body.model_dump())
+{% endif %}
     db.add(obj)
     try:
         db.commit()
@@ -201,8 +248,24 @@ def update_{{ e.singular }}({{ e.singular }}_id: int, body: {{ e.name }}Create, 
     obj = db.get({{ e.name }}, {{ e.singular }}_id)
     if obj is None:
         raise HTTPException(status_code=404, detail="{{ e.name }} not found")
+{% if e.m2m %}
+    data = body.model_dump()
+{% for m in e.m2m %}
+    {{ m.payload }} = data.pop("{{ m.payload }}")
+{% endfor %}
+    for key, value in data.items():
+        setattr(obj, key, value)
+{% for m in e.m2m %}
+    linked = db.query({{ m.target }}).filter({{ m.target }}.id.in_({{ m.payload }})).all() if {{ m.payload }} else []
+    if len(linked) != len(set({{ m.payload }})):
+        db.rollback()
+        raise HTTPException(status_code=422, detail="unknown {{ m.target_singular }} id in {{ m.payload }}")
+    obj.{{ m.attr }} = linked
+{% endfor %}
+{% else %}
     for key, value in body.model_dump().items():
         setattr(obj, key, value)
+{% endif %}
     try:
         db.commit()
     except IntegrityError:

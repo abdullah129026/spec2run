@@ -21,6 +21,9 @@ Rules:
   use a bearer JWT scheme and document register/login endpoints.
 - Keep it concrete: real endpoints for the entities described, sensible field
   types, no placeholders.
+- A many-to-many relation is an array property whose items $ref the other
+  schema (e.g. a Book has "tags": {"type": "array", "items":
+  {"$ref": "#/components/schemas/Tag"}}). Declare it on one side only.
 - Carry stated constraints into the schema properties: "enum" for a fixed
   set of values, "minimum"/"maximum" for numeric bounds,
   "minLength"/"maxLength" for string lengths, "unique": true for a field
