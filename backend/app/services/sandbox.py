@@ -58,6 +58,7 @@ class Sandbox:
 REGISTRY: dict[str, Sandbox] = {}
 _lock = threading.Lock()
 _sweeper_started = False
+_sweeper_thread: threading.Thread | None = None
 
 TTL_SECONDS = int(os.environ.get("SANDBOX_TTL_SECONDS", "3600"))
 MAX_SANDBOXES = int(os.environ.get("SANDBOX_MAX", "8"))
@@ -218,10 +219,17 @@ def _wait_healthy(port: int, proc: subprocess.Popen) -> None:
     raise SandboxError("service did not answer /health within 30s")
 
 
-def _start_sweeper() -> None:
-    global _sweeper_started
+def _start_sweeper() -> threading.Thread | None:
+    """Start the sweeper once; return its thread handle.
+
+    The handle is the synchronization point: a caller that needs to
+    wait for the sweeper joins this thread. Hunting for it in
+    threading.enumerate() races a short-lived thread that can finish
+    (and vanish from enumerate) before the caller looks.
+    """
+    global _sweeper_started, _sweeper_thread
     if _sweeper_started:
-        return
+        return _sweeper_thread
 
     def sweep() -> None:
         while True:
@@ -234,8 +242,11 @@ def _start_sweeper() -> None:
                 for sid in expired:
                     _kill_locked(sid)
 
-    threading.Thread(target=sweep, daemon=True, name="sandbox-sweeper").start()
+    _sweeper_thread = threading.Thread(
+        target=sweep, daemon=True, name="sandbox-sweeper")
+    _sweeper_thread.start()
     _sweeper_started = True
+    return _sweeper_thread
 
 
 def _kill_locked(sandbox_id: str) -> bool:

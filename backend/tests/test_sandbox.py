@@ -588,6 +588,7 @@ def test_sweeper_reaps_expired_sandbox(monkeypatch, tmp_path):
     )
     sandbox.REGISTRY[sb.id] = sb
     monkeypatch.setattr(sandbox, "_sweeper_started", False)
+    monkeypatch.setattr(sandbox, "_sweeper_thread", None)
 
     real_sleep = time.sleep
     calls = {"n": 0}
@@ -614,10 +615,13 @@ def test_sweeper_reaps_expired_sandbox(monkeypatch, tmp_path):
         orig_hook(args)
 
     monkeypatch.setattr(threading, "excepthook", _swallow)
-    before = set(threading.enumerate())
-    sandbox._start_sweeper()
-    thread = next(t for t in threading.enumerate()
-                  if t.name == "sandbox-sweeper" and t not in before)
+    # Join the handle _start_sweeper returns, never enumerate(): with
+    # the sleep faked this thread can run its sweep and exit before an
+    # enumerate() call would see it (the CI StopIteration flake).
+    # Joining an already-finished thread returns at once, and by then
+    # the sweep has run, so the assertions below still prove the reap.
+    thread = sandbox._start_sweeper()
+    assert thread is not None
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert sandbox.get(sb.id) is None
