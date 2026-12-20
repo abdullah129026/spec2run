@@ -8,6 +8,10 @@ services:
     envVars:
       - key: SPEC2RUN_GROQ_API_KEY
         sync: false
+      # Fallback Groq model for a primary timeout/rate limit (v2 item 8).
+      # Set in the dashboard; unset means no fallback attempt.
+      - key: SPEC2RUN_FALLBACK_MODEL
+        sync: false
       - key: NEON_API_KEY
         sync: false
       - key: NEON_PROJECT_ID
