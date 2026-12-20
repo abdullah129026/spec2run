@@ -14,3 +14,7 @@ services:
         sync: false
       - key: SPEC2RUN_CORS_ORIGINS
         value: https://spec2run.fluxyai.codes
+      # Gates GET /feedback/report behind the X-Feedback-Token header.
+      # Set in the dashboard, never in this file. Unset means 401 for all.
+      - key: SPEC2RUN_FEEDBACK_TOKEN
+        sync: false
