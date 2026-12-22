@@ -2,7 +2,7 @@
 import json
 import os
 
-from groq import APITimeoutError, Groq, RateLimitError
+from groq import APIConnectionError, APITimeoutError, Groq, RateLimitError
 
 MODEL = os.environ.get("SPEC2RUN_MODEL", "openai/gpt-oss-120b")
 # One fallback model for a primary timeout or rate limit (v2 item 8).
@@ -11,6 +11,33 @@ MODEL = os.environ.get("SPEC2RUN_MODEL", "openai/gpt-oss-120b")
 # into a confusing fallback error. Unset (or equal to MODEL) means no
 # fallback attempt; set SPEC2RUN_FALLBACK_MODEL to enable it.
 FALLBACK_MODEL = os.environ.get("SPEC2RUN_FALLBACK_MODEL") or None
+
+
+def _timeout_from_env(raw: str | None) -> float:
+    """Spec-stage timeout in seconds; a bad value keeps the default
+    instead of crashing import or disabling the bound."""
+    try:
+        value = float(raw) if raw else 0.0
+    except ValueError:
+        return 60.0
+    return value if value > 0 else 60.0
+
+
+# Per-stage timeout for the spec model call (v2 item 8). The Groq SDK
+# default is also 60s; naming it here makes the bound ours to tune via
+# SPEC2RUN_MODEL_TIMEOUT_SECONDS without a code change.
+MODEL_TIMEOUT_SECONDS = _timeout_from_env(
+    os.environ.get("SPEC2RUN_MODEL_TIMEOUT_SECONDS"))
+
+
+class ModelUnavailableError(RuntimeError):
+    """The model could not answer (timeout, rate limit, connection).
+
+    A RuntimeError subclass on purpose: every spec endpoint already
+    maps RuntimeError to a clear 503, so a surviving model failure
+    reaches the user as "try again" instead of a raw 500. The Groq
+    error that caused it stays chained as __cause__ for the logs.
+    """
 
 
 def _client() -> Groq:
@@ -29,6 +56,7 @@ def _complete_json(client: Groq, model: str, system: str, user: str) -> dict:
         ],
         response_format={"type": "json_object"},
         temperature=0.2,
+        timeout=MODEL_TIMEOUT_SECONDS,
     )
     if not resp.choices:
         raise ValueError("model returned no completion")
@@ -37,6 +65,17 @@ def _complete_json(client: Groq, model: str, system: str, user: str) -> dict:
         return json.loads(content)
     except json.JSONDecodeError:
         raise ValueError("model returned invalid JSON")
+
+
+def _unavailable(error: Exception) -> ModelUnavailableError:
+    if isinstance(error, APITimeoutError):
+        detail = "the model timed out"
+    elif isinstance(error, RateLimitError):
+        detail = "the model is rate limited"
+    else:
+        detail = "the model could not be reached"
+    return ModelUnavailableError(
+        f"spec generation unavailable: {detail}; try again in a moment")
 
 
 def complete_json(system: str, user: str) -> dict:
@@ -48,19 +87,23 @@ def complete_json(system: str, user: str) -> dict:
 
     A primary timeout or rate limit gets exactly one attempt on
     FALLBACK_MODEL when one is configured and differs from MODEL. Only
-    those two failures fall back: a broken reply (ValueError) or any
-    other error surfaces at once, so the 422 behaviour is unchanged.
-    If the fallback also times out or is rate limited, the primary
-    error surfaces, not the fallback's. A broken fallback reply is
-    still the plain ValueError (422), since the fallback did answer.
+    those two failures fall back: a broken reply (ValueError) surfaces
+    at once, so the 422 behaviour is unchanged. A timeout, rate limit,
+    or connection failure that survives (no fallback, or the fallback
+    fails the same way) becomes ModelUnavailableError, which the
+    routers map to a clear 503; the primary Groq error stays chained
+    as the cause, not the fallback's. A broken fallback reply is still
+    the plain ValueError (422), since the fallback did answer.
     """
     client = _client()
     try:
         return _complete_json(client, MODEL, system, user)
     except (APITimeoutError, RateLimitError) as primary_error:
         if not FALLBACK_MODEL or FALLBACK_MODEL == MODEL:
-            raise
+            raise _unavailable(primary_error) from primary_error
         try:
             return _complete_json(client, FALLBACK_MODEL, system, user)
-        except (APITimeoutError, RateLimitError):
-            raise primary_error
+        except (APITimeoutError, RateLimitError, APIConnectionError):
+            raise _unavailable(primary_error) from primary_error
+    except APIConnectionError as error:
+        raise _unavailable(error) from error

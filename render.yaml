@@ -12,6 +12,9 @@ services:
       # Set in the dashboard; unset means no fallback attempt.
       - key: SPEC2RUN_FALLBACK_MODEL
         sync: false
+      # Spec-stage model timeout in seconds (v2 item 8). Unset = 60.
+      - key: SPEC2RUN_MODEL_TIMEOUT_SECONDS
+        sync: false
       - key: NEON_API_KEY
         sync: false
       - key: NEON_PROJECT_ID

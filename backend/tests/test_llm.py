@@ -142,9 +142,10 @@ def test_both_models_failing_surfaces_primary_error(monkeypatch):
         "primary/model": primary,
         "fallback/model": _rate_limit_error(),
     })
-    with pytest.raises(APITimeoutError) as excinfo:
+    with pytest.raises(llm.ModelUnavailableError, match="timed out") as excinfo:
         llm.complete_json("sys", "user")
-    assert excinfo.value is primary  # not the fallback's rate limit
+    # The primary error stays chained as the cause, not the fallback's.
+    assert excinfo.value.__cause__ is primary
     assert calls == ["primary/model", "fallback/model"]
 
 
@@ -152,9 +153,9 @@ def test_no_fallback_configured_surfaces_primary_error(monkeypatch):
     primary = _rate_limit_error()
     calls = _scripted_client(monkeypatch, {"primary/model": primary})
     monkeypatch.setattr(llm, "FALLBACK_MODEL", None)
-    with pytest.raises(RateLimitError) as excinfo:
+    with pytest.raises(llm.ModelUnavailableError, match="rate limited") as excinfo:
         llm.complete_json("sys", "user")
-    assert excinfo.value is primary
+    assert excinfo.value.__cause__ is primary
     assert calls == ["primary/model"]
 
 
@@ -163,7 +164,7 @@ def test_fallback_equal_to_primary_is_not_retried(monkeypatch):
         "primary/model": _timeout_error(),
     })
     monkeypatch.setattr(llm, "FALLBACK_MODEL", "primary/model")
-    with pytest.raises(APITimeoutError):
+    with pytest.raises(llm.ModelUnavailableError, match="timed out"):
         llm.complete_json("sys", "user")
     assert calls == ["primary/model"]
 
@@ -188,3 +189,46 @@ def test_broken_fallback_reply_is_a_clear_value_error(monkeypatch):
     with pytest.raises(ValueError, match="model returned invalid JSON"):
         llm.complete_json("sys", "user")
     assert calls == ["primary/model", "fallback/model"]
+
+
+def test_model_unavailable_is_a_runtime_error_for_the_503_mapping():
+    # Every spec endpoint maps RuntimeError to 503; the subclass rides
+    # that mapping instead of needing a handler per endpoint.
+    assert issubclass(llm.ModelUnavailableError, RuntimeError)
+
+
+def test_connection_failure_is_model_unavailable(monkeypatch):
+    from groq import APIConnectionError
+
+    request = httpx.Request(
+        "POST", "https://api.groq.com/openai/v1/chat/completions")
+    error = APIConnectionError(request=request)
+    calls = _scripted_client(monkeypatch, {"primary/model": error})
+    with pytest.raises(llm.ModelUnavailableError, match="could not be reached"):
+        llm.complete_json("sys", "user")
+    assert calls == ["primary/model"]  # connection failures do not fall back
+
+
+def test_model_timeout_env_parsing():
+    assert llm._timeout_from_env(None) == 60.0
+    assert llm._timeout_from_env("15") == 15.0
+    assert llm._timeout_from_env("2.5") == 2.5
+    assert llm._timeout_from_env("soon") == 60.0
+    assert llm._timeout_from_env("0") == 60.0
+    assert llm._timeout_from_env("-5") == 60.0
+
+
+def test_model_call_carries_the_configured_timeout(monkeypatch):
+    seen = {}
+
+    def create(**kw):
+        seen.update(kw)
+        message = SimpleNamespace(content='{"a": 1}')
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(llm, "_client", lambda: client)
+    monkeypatch.setattr(llm, "MODEL_TIMEOUT_SECONDS", 12.5)
+    assert llm.complete_json("sys", "user") == {"a": 1}
+    assert seen["timeout"] == 12.5
