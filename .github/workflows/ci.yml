@@ -30,9 +30,11 @@ jobs:
       - run: ruff check backend/ --select F
       - run: python -m compileall backend/app
       - run: pip install pip-audit
+      - run: python -m pip_audit -r backend/requirements.txt -r backend/requirements-dev.txt
       # The generated-service template requirements are audited too:
-      # the sandbox installs them on the API host.
-      - run: python -m pip_audit -r backend/requirements.txt -r backend/requirements-dev.txt -r backend/app/templates/fastapi/requirements.txt.j2
+      # the sandbox installs them on the API host. Separate invocation
+      # because pip-audit resolves all -r files as one environment.
+      - run: python -m pip_audit -r backend/app/templates/fastapi/requirements.txt.j2
 
   frontend:
     runs-on: ubuntu-latest
