@@ -119,6 +119,25 @@ def _sandbox_root() -> str:
     return root
 
 
+def _install_env(venv_dir: str) -> dict:
+    """Minimal env for venv creation and pip install.
+
+    Installing dependencies runs third-party code paths (wheel
+    unpacking today, build backends if a pin ever lacks a wheel), so
+    it gets an allowlist env, not the API process env with its
+    dashboard secrets. Proxy and CA settings pass through because
+    pip needs them to reach the index at all.
+    """
+    keep = ("PATH", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE",
+            "REQUESTS_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY",
+            "http_proxy", "https_proxy", "NO_PROXY", "no_proxy")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    env["HOME"] = venv_dir
+    env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    env["PIP_NO_INPUT"] = "1"
+    return env
+
+
 def _venv_python(requirements: str) -> str:
     """Shared runtime venv for sandboxed services, rebuilt only when the
     rendered requirements change, so boots after the first skip pip."""
@@ -134,14 +153,20 @@ def _venv_python(requirements: str) -> str:
             if f.read().strip() == want:
                 return python
     shutil.rmtree(venv_dir, ignore_errors=True)
-    subprocess.run([sys.executable, "-m", "venv", venv_dir], check=True)
+    env = _install_env(venv_dir)
+    subprocess.run([sys.executable, "-m", "venv", venv_dir],
+                   check=True, env=env)
     req_path = os.path.join(tempfile.gettempdir(), f"spec2run-req-{want[:12]}.txt")
     with open(req_path, "w") as f:
         f.write(requirements)
     try:
+        # --only-binary: never build an sdist, whose build code would
+        # execute as the API user. The template pins exact versions,
+        # and the install env carries no API secrets (see _install_env).
         proc = subprocess.run(
-            [python, "-m", "pip", "install", "-r", req_path],
-            capture_output=True, text=True, timeout=600,
+            [python, "-m", "pip", "install", "--only-binary=:all:",
+             "-r", req_path],
+            capture_output=True, text=True, timeout=600, env=env,
         )
     finally:
         os.path.exists(req_path) and os.unlink(req_path)

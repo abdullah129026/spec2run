@@ -748,3 +748,44 @@ def test_sandbox_cpu_hog_dies_cleanly(fast_boot, monkeypatch):
         assert sb.process.poll() is not None  # the cap killed the child
     finally:
         sandbox.kill(sb.id)
+
+
+def test_template_requirements_are_exactly_pinned():
+    # The sandbox installs this file on the API host; an open-ended
+    # floor would let the next upstream release change what runs
+    # there without review.
+    from pathlib import Path
+
+    path = (Path(__file__).parent.parent
+            / "app" / "templates" / "fastapi" / "requirements.txt.j2")
+    lines = [line.split("#")[0].strip() for line in path.read_text().splitlines()]
+    reqs = [line for line in lines if line]
+    assert reqs, "template requirements must not be empty"
+    for req in reqs:
+        assert "==" in req, f"unpinned template requirement: {req}"
+
+
+def test_venv_install_is_binary_only_with_scrubbed_env(monkeypatch, tmp_path):
+    # pip install must never build an sdist (build code runs as the API
+    # user) and must not see API secrets in its environment.
+    venv = tmp_path / "venv"
+    monkeypatch.setenv("SANDBOX_VENV", str(venv))
+    monkeypatch.setenv("GROQ_API_KEY", "dummy-secret")
+    seen = []
+
+    def _run(cmd, **kwargs):
+        seen.append((cmd, kwargs))
+        if "-m" in cmd and "venv" in cmd:
+            bin_dir = os.path.join(cmd[-1], "bin")
+            os.makedirs(bin_dir, exist_ok=True)
+            open(os.path.join(bin_dir, "python"), "w").close()
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", _run)
+    sandbox._venv_python("uvicorn==1.0")
+    pip_calls = [(cmd, kw) for cmd, kw in seen if "pip" in cmd]
+    assert pip_calls and "--only-binary=:all:" in pip_calls[0][0]
+    for _, kwargs in seen:
+        env = kwargs.get("env") or {}
+        assert "GROQ_API_KEY" not in env
+        assert "dummy-secret" not in env.values()
