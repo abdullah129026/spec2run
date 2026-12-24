@@ -79,7 +79,16 @@ def _unavailable(error: Exception) -> ModelUnavailableError:
 
 
 def complete_json(system: str, user: str) -> dict:
+    """complete_json_with_model without the model name."""
+    return complete_json_with_model(system, user)[0]
+
+
+def complete_json_with_model(system: str, user: str) -> tuple[dict, str]:
     """Ask the model for a single JSON object; raises on invalid JSON.
+
+    Returns (document, model) so callers that record provenance (the
+    eval harness, v2 item 8) can note which model actually answered,
+    primary or fallback.
 
     A broken model reply is a ValueError, so the spec router maps it to a
     422 with a plain message: invalid JSON used to surface the raw parser
@@ -97,12 +106,13 @@ def complete_json(system: str, user: str) -> dict:
     """
     client = _client()
     try:
-        return _complete_json(client, MODEL, system, user)
+        return _complete_json(client, MODEL, system, user), MODEL
     except (APITimeoutError, RateLimitError) as primary_error:
         if not FALLBACK_MODEL or FALLBACK_MODEL == MODEL:
             raise _unavailable(primary_error) from primary_error
         try:
-            return _complete_json(client, FALLBACK_MODEL, system, user)
+            return (_complete_json(client, FALLBACK_MODEL, system, user),
+                    FALLBACK_MODEL)
         except (APITimeoutError, RateLimitError, APIConnectionError):
             raise _unavailable(primary_error) from primary_error
     except APIConnectionError as error:

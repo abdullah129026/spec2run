@@ -72,26 +72,35 @@ def _normalize(doc: dict) -> dict:
 
 
 def prompt_to_spec(prompt: str, options: dict | None = None) -> dict:
+    """prompt_to_spec_with_model without the model name."""
+    return prompt_to_spec_with_model(prompt, options)[0]
+
+
+def prompt_to_spec_with_model(
+        prompt: str, options: dict | None = None) -> tuple[dict, str]:
     """Full pipeline: LLM draft -> clarification handling -> validation.
 
-    Returns the normalized spec, or {"needs_clarification": True,
-    "questions": [...]} when the prompt is too vague. Raises ValueError when
+    Returns (spec, model): the normalized spec, or
+    {"needs_clarification": True, "questions": [...]} when the prompt is
+    too vague, plus the model that produced it (primary or fallback,
+    recorded per prompt by the eval harness). Raises ValueError when
     the model produces something unusable (never guess from a broken draft).
     """
     options = {k: v for k, v in (options or {}).items() if k in KNOWN_OPTIONS}
-    doc = llm.complete_json(SYSTEM_PROMPT, _user_message(prompt, options))
+    doc, model = llm.complete_json_with_model(
+        SYSTEM_PROMPT, _user_message(prompt, options))
 
     if not isinstance(doc, dict):
         raise ValueError("model produced invalid OpenAPI: expected a JSON object")
     if doc.get("needs_clarification"):
-        return {"needs_clarification": True,
-                "questions": _clarification_questions(doc)}
+        return ({"needs_clarification": True,
+                 "questions": _clarification_questions(doc)}, model)
 
     doc = _normalize(doc)
     problems = validate_openapi(doc)
     if problems:
         raise ValueError("model produced invalid OpenAPI: " + "; ".join(problems))
-    return doc
+    return doc, model
 
 
 PATCH_SYSTEM_PROMPT = """\

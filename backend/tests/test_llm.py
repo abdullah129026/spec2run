@@ -232,3 +232,17 @@ def test_model_call_carries_the_configured_timeout(monkeypatch):
     monkeypatch.setattr(llm, "MODEL_TIMEOUT_SECONDS", 12.5)
     assert llm.complete_json("sys", "user") == {"a": 1}
     assert seen["timeout"] == 12.5
+
+
+def test_complete_json_with_model_names_the_answering_model(monkeypatch):
+    # Primary answers: its name is recorded. Primary times out and the
+    # fallback answers: the fallback's name is recorded, not the primary's.
+    _scripted_client(monkeypatch, {"primary/model": '{"a": 1}'})
+    assert llm.complete_json_with_model("sys", "user") == (
+        {"a": 1}, "primary/model")
+    _scripted_client(monkeypatch, {
+        "primary/model": _timeout_error(),
+        "fallback/model": '{"a": 2}',
+    })
+    assert llm.complete_json_with_model("sys", "user") == (
+        {"a": 2}, "fallback/model")

@@ -332,7 +332,7 @@ def test_run_one_passes_when_every_stage_ok(monkeypatch):
 def test_main_returns_one_when_prompts_failed(monkeypatch):
     calls = {}
 
-    def _fake_run(corpus, fixtures, only=None, database="auto"):
+    def _fake_run(corpus, fixtures, generate_spec=None, only=None, database="auto"):
         calls["only"] = only
         return {"passed": 0, "failed": 1, "skipped": 0}
 
@@ -348,7 +348,7 @@ def test_main_returns_one_when_prompts_failed(monkeypatch):
 def test_main_returns_zero_when_nothing_failed(monkeypatch):
     monkeypatch.setattr(
         eval_svc, "run_eval",
-        lambda corpus, fixtures, only=None, database="auto": {
+        lambda corpus, fixtures, generate_spec=None, only=None, database="auto": {
             "passed": 2, "failed": 0, "skipped": 0})
     monkeypatch.setattr(eval_svc, "write_report", lambda result, path: None)
     assert eval_svc.main(["--corpus", "c.jsonl"]) == 0
@@ -609,7 +609,7 @@ def test_main_saves_run_and_reports_regression(monkeypatch, tmp_path, capsys):
     current.update({"passed": 0, "failed": 1, "skipped": 0})
     monkeypatch.setattr(
         eval_svc, "run_eval",
-        lambda corpus, fixtures, only=None, database="auto": current)
+        lambda corpus, fixtures, generate_spec=None, only=None, database="auto": current)
     monkeypatch.setattr(eval_svc, "write_report", lambda result, path: None)
     runs_dir = tmp_path / "runs"
     assert eval_svc.main(["--corpus", "c.jsonl", "--runs-dir", str(runs_dir),
@@ -618,3 +618,38 @@ def test_main_saves_run_and_reports_regression(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "1 regressions" in out
     assert "regressions: a" in out
+
+
+def test_run_one_records_the_model_used_per_prompt(monkeypatch):
+    # v2 item 8 done criterion: an eval run notes the model used per
+    # prompt, including when the fallback produced the spec.
+    monkeypatch.setattr(eval_svc.sandbox_svc, "boot",
+                        lambda files, database="auto": SimpleNamespace(id="0" * 32))
+    monkeypatch.setattr(eval_svc.sandbox_svc, "kill", lambda sid: None)
+    monkeypatch.setattr(eval_svc, "smoke_test", lambda sb, spec, rendered: [])
+
+    def generate(prompt, expect):
+        return BOOKSTORE, "fallback/model"
+
+    item = eval_svc._run_one(
+        {"id": "x", "prompt": "p", "expect": {}}, None, generate, "auto")
+    assert item["result"] == "passed"
+    assert item["model"] == "fallback/model"
+    # Fixture and skipped prompts honestly record no model.
+    skipped = eval_svc._run_one(
+        {"id": "y", "prompt": "p", "expect": {}}, None, None, "auto")
+    assert skipped["model"] is None
+
+
+def test_write_report_notes_the_model_per_prompt(tmp_path):
+    result = {
+        "ran_at": "2026-12-24", "mode": "llm", "total": 1, "passed": 1,
+        "failed": 0, "skipped": 0, "spec_match_issues": 0,
+        "items": [{"id": "a", "result": "passed", "model": "fallback/model",
+                   "stages": {"spec": "ok"}, "failures": [], "spec_match": []}],
+    }
+    out = tmp_path / "EVAL.md"
+    eval_svc.write_report(result, str(out))
+    text = out.read_text()
+    assert "| prompt | result | model |" in text
+    assert "| a | passed | fallback/model |" in text

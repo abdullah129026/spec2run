@@ -264,8 +264,9 @@ def run_eval(
     only: list[str] | None = None,
     database: str = "auto",
 ) -> dict:
-    """Run the corpus. generate_spec(prompt, expect) -> spec enables the
-    LLM stage; without it (and without fixtures) a prompt is skipped."""
+    """Run the corpus. generate_spec(prompt, expect) -> spec, or
+    (spec, model) to record which model produced it, enables the LLM
+    stage; without it (and without fixtures) a prompt is skipped."""
     corpus = load_corpus(corpus_path)
     fixtures = load_fixtures(fixtures_dir) if fixtures_dir else {}
     mode = "llm" if generate_spec else "fixtures"
@@ -291,7 +292,7 @@ def run_eval(
 def _run_one(entry: dict, fixture: dict | None, generate_spec, database: str) -> dict:
     pid, expect = entry["id"], entry.get("expect", {})
     item = {"id": pid, "result": "skipped", "stages": {},
-            "spec_match": [], "failures": [], "ms": 0,
+            "spec_match": [], "failures": [], "ms": 0, "model": None,
             "failure_stage": None, "failure_kind": None}
     started = time.time()
 
@@ -308,7 +309,13 @@ def _run_one(entry: dict, fixture: dict | None, generate_spec, database: str) ->
     # spec stage: LLM or fixture
     if generate_spec:
         try:
-            spec = generate_spec(entry["prompt"], expect)
+            generated = generate_spec(entry["prompt"], expect)
+            # (spec, model) records provenance per prompt (v2 item 8);
+            # a bare spec stays accepted for fixture-style callers.
+            if isinstance(generated, tuple):
+                spec, item["model"] = generated
+            else:
+                spec = generated
         except Exception as e:  # LLM outage is a measured failure, not a crash
             fail("spec", "llm_error", f"generate_spec raised: {e}")
             return item
@@ -392,8 +399,8 @@ def write_report(result: dict, path: str) -> None:
         "",
         "## Results",
         "",
-        "| prompt | result | stages | failures |",
-        "| --- | --- | --- | --- |",
+        "| prompt | result | model | stages | failures |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for i in result["items"]:
         stages = ", ".join(
@@ -404,7 +411,8 @@ def write_report(result: dict, path: str) -> None:
             f"<br>spec-match: {'; '.join(i['spec_match'])}" if i["spec_match"] else ""
         )
         lines.append(
-            f"| {i['id']} | {i['result']} | {stages} | {failures}{spec_note} |"
+            f"| {i['id']} | {i['result']} | {i.get('model') or '-'} | "
+            f"{stages} | {failures}{spec_note} |"
         )
     failed = [i for i in result["items"] if i["result"] == "failed"]
     lines += ["", "## Failures", ""]
@@ -484,7 +492,17 @@ def main(argv: list[str] | None = None) -> int:
                     help="path to a stored run JSON to diff against")
     args = ap.parse_args(argv)
     only = [p.strip() for p in args.only.split(",") if p.strip()] or None
-    result = run_eval(args.corpus, args.fixtures, only=only, database=args.database)
+    generate_spec = None
+    if os.environ.get("SPEC2RUN_GROQ_API_KEY"):
+        # Imported here so fixture mode never touches the LLM client.
+        # The tuple return records the model used per prompt (item 8).
+        from app.services.specgen import prompt_to_spec_with_model
+
+        def generate_spec(prompt, expect):
+            return prompt_to_spec_with_model(
+                prompt, {"auth": bool(expect.get("auth"))})
+    result = run_eval(args.corpus, args.fixtures, generate_spec,
+                      only=only, database=args.database)
     write_report(result, args.out)
     print(f"eval: {result['passed']} passed, {result['failed']} failed, "
           f"{result['skipped']} skipped -> {args.out}")

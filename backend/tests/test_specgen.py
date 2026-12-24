@@ -9,12 +9,12 @@ from tests.test_validate import valid_spec
 def fake_llm(monkeypatch):
     calls = {}
 
-    def fake(system: str, user: str) -> dict:
+    def fake(system: str, user: str) -> tuple[dict, str]:
         calls["system"] = system
         calls["user"] = user
-        return calls["draft"]
+        return calls["draft"], "fake-model"
 
-    monkeypatch.setattr(specgen.llm, "complete_json", fake)
+    monkeypatch.setattr(specgen.llm, "complete_json_with_model", fake)
     return calls
 
 
@@ -77,3 +77,10 @@ def test_empty_questions_rejected(fake_llm):
     fake_llm["draft"] = {"needs_clarification": True, "questions": []}
     with pytest.raises(ValueError, match="no questions"):
         specgen.prompt_to_spec("vague")
+
+
+def test_prompt_to_spec_with_model_records_the_model(fake_llm):
+    fake_llm["draft"] = valid_spec()
+    spec, model = specgen.prompt_to_spec_with_model("A todo API")
+    assert validate_openapi(spec) == []
+    assert model == "fake-model"
